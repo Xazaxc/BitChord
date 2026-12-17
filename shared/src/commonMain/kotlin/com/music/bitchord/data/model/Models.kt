@@ -471,6 +471,8 @@ enum class SearchFilter(
     ALBUMS("Albums", "EgWKAQIYAWoKEAkQChAFEAMQBA=="),
     ARTISTS("Artists", "EgWKAQIgAWoKEAkQChAFEAMQBA=="),
     PLAYLISTS("Playlists", "EgWKAQIoAWoKEAkQChAFEAMQBA=="),
+    PODCASTS("Podcasts", "EgWKAQJQAWoKEAkQChAFEAMQBA=="),
+    EPISODES("Episodes", "EgWKAQJIAWoKEAkQChAFEAMQBA=="),
     LIBRARY("Library", "agIYBA==", requiresAuth = true);
 }
 

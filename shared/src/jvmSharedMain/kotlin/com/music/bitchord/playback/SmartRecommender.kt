@@ -108,13 +108,14 @@ object SmartRecommender {
         val seedAnalysis = analysisFor(seedSong.videoId)?.takeIf { it.isUsable }
         val seedIsVariant = VARIANT_NOISE.containsMatchIn(seedSong.title)
 
+        val seedIsPodcast = PODCAST_TEXT.containsMatchIn(seedSong.title) || PODCAST_TEXT.containsMatchIn(seedSong.artist)
         // Filter out already queued/skipped recordings and unwanted variants.
         val eligible = candidates
             .asSequence()
             .filter { candidate ->
                 candidate.videoId !in signals.skippedVideoIds &&
                     taken.none { QueueBuilder.isSameRecording(it, candidate) } &&
-                    (seedIsVariant || !VARIANT_NOISE.containsMatchIn(candidate.title))
+                    (seedIsVariant || seedIsPodcast || !VARIANT_NOISE.containsMatchIn(candidate.title))
             }
             .distinctBy { QueueBuilder.normalisedTitle(it.title) + "|" + QueueBuilder.artistSet(it.artist).sorted().joinToString(",") }
             .toList()
@@ -136,6 +137,7 @@ object SmartRecommender {
                 seedAnalysis = seedAnalysis,
                 candidateAnalysis = analysisFor(candidate.videoId)?.takeIf { it.isUsable },
                 signals = signals,
+                seedIsPodcast = seedIsPodcast,
             )
             candidate to score
         }.sortedByDescending { it.second }
@@ -195,6 +197,7 @@ object SmartRecommender {
         seedAnalysis: TrackAnalysis?,
         candidateAnalysis: TrackAnalysis?,
         signals: TasteSignals,
+        seedIsPodcast: Boolean = false,
     ): Double {
         // Base relevance from YouTube Music's own radio ordering (1.0 -> 0.2).
         val rankRelevance = if (totalCandidates > 1) {
@@ -250,10 +253,12 @@ object SmartRecommender {
             score += max(0.0, 0.35 - vocalDiff * 0.5)
         }
 
-        // Duration sanity: avoid super-short clips (<45s) or >12m tracks unless the seed itself is like that.
-        val candDur = parseDurationSeconds(candidate.durationText)
-        if (candDur != null && (candDur < 45 || candDur > 720)) {
-            score -= 1.0
+        // Duration sanity: avoid super-short clips (<45s) or >12m tracks unless listening to podcasts.
+        if (!seedIsPodcast) {
+            val candDur = parseDurationSeconds(candidate.durationText)
+            if (candDur != null && (candDur < 45 || candDur > 720)) {
+                score -= 1.0
+            }
         }
 
         return score
@@ -328,6 +333,10 @@ object SmartRecommender {
 
     private val VARIANT_NOISE = Regex(
         """\b(?:karaoke|instrumental|acapella|a\s*capella|sped\s*up|nightcore|slowed|reverb|8d\s*audio|bass\s*boosted|ringtone|acoustic\s+cover|cover\s+by)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val PODCAST_TEXT = Regex(
+        """\b(?:podcast|episode|talk|interview|audiobook)\b""",
         RegexOption.IGNORE_CASE,
     )
 }

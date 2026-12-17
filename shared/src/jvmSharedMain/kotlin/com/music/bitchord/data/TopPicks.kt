@@ -523,6 +523,20 @@ object TopPicks {
         local.forEachIndexed { index, artist ->
             credit(artist.browseId, artist.name, (local.size - index).toDouble() * 0.5)
         }
+        // Blend live in-session taste signals from SmartRecommender so Home Top Picks
+        // reflects liked/completed artists and avoids early-skipped artists.
+        val sessionSignals = com.music.bitchord.playback.SmartRecommender.snapshotSignals()
+        if (sessionSignals.affinityArtists.isNotEmpty() || sessionSignals.skippedArtists.isNotEmpty()) {
+            for ((id, pair) in scores.toList()) {
+                val (artistName, currentScore) = pair
+                val key = artistName.lowercase(Locale.ROOT).trim()
+                val boost = (sessionSignals.affinityArtists[key] ?: 0.0) * 1.2
+                val penalty = (sessionSignals.skippedArtists[key] ?: 0) * 2.0
+                if (boost > 0.0 || penalty > 0.0) {
+                    scores[id] = artistName to (currentScore + boost - penalty).coerceAtLeast(0.1)
+                }
+            }
+        }
         // Affinity is the long memory: it was built from past history and
         // charts, decayed a little each build, and only reinforces artists
         // still present in one of today's signals. A name we no longer have a

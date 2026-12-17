@@ -26,6 +26,8 @@ class SearchFilterTest {
             SearchFilter.ALBUMS,
             SearchFilter.ARTISTS,
             SearchFilter.PLAYLISTS,
+            SearchFilter.PODCASTS,
+            SearchFilter.EPISODES,
         )
         for (filter in publicFilters) {
             assertFalse("${filter.name} should not require auth", filter.requiresAuth)

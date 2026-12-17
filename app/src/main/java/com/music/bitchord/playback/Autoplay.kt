@@ -111,8 +111,8 @@ suspend fun loadAutoplayTracks(
     val videos = seedSong.isVideo && seed == seedSong.videoId && !MusicOnlyPlayback.isActive()
 
     val primaryDeferred = async { YtMusicRepository.radio(seed, preferVideo = videos) }
-    val secondarySeed = SmartRecommender.secondarySeeds(seedSong.videoId, maxCount = 1).firstOrNull()
-    val secondaryDeferred = secondarySeed?.let { sec ->
+    val secondarySeeds = SmartRecommender.secondarySeeds(seedSong.videoId, maxCount = 2)
+    val secondaryDeferreds = secondarySeeds.map { sec ->
         async {
             runCatching {
                 val secId = youtubeSeedFor(sec) ?: return@runCatching emptyList()
@@ -122,7 +122,7 @@ suspend fun loadAutoplayTracks(
     }
 
     val primaryRelated = primaryDeferred.await().getOrElse { return@coroutineScope Result.failure(it) }
-    val secondaryRelated = secondaryDeferred?.await().orEmpty()
+    val secondaryRelated = secondaryDeferreds.flatMap { it.await() }
     // Interleave primary and a touch of secondary taste context (75/25 blend) before ranking.
     val blended = if (secondaryRelated.isEmpty()) {
         primaryRelated

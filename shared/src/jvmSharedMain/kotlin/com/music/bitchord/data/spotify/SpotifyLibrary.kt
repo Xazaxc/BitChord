@@ -115,7 +115,10 @@ object SpotifyLibrary {
 
     private fun playlistPage(headers: Map<String, String>, offset: Int): Triple<List<SpotifyPlaylist>, Int, Int> {
         val variables = buildJsonObject {
-            putJsonArray("filters") { add("Playlists") }
+            putJsonArray("filters") {
+                add("Playlists")
+                add("Podcasts & Shows")
+            }
             put("order", null as String?)
             put("textFilter", "")
             putJsonArray("features") {
