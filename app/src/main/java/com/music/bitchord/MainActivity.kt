@@ -462,6 +462,39 @@ class MainActivity : AppCompatActivity() {
         // Likewise for a link tapped or shared from another app — see [MusicLink].
         MusicLink.consume(intent)
         setContent {
+            val context = LocalContext.current
+            var lastCrash by remember {
+                mutableStateOf(com.music.bitchord.data.CrashLogStore.consumeLastCrash(context))
+            }
+            if (lastCrash != null) {
+                AlertDialog(
+                    onDismissRequest = { lastCrash = null },
+                    title = { Text("Laporan Crash Terakhir") },
+                    text = {
+                        Text(
+                            text = lastCrash!!.take(900),
+                            maxLines = 14,
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                                cm?.setPrimaryClip(android.content.ClipData.newPlainText("BitChord Crash", lastCrash))
+                                Toast.makeText(context, "Log crash disalin", Toast.LENGTH_SHORT).show()
+                                lastCrash = null
+                            },
+                        ) {
+                            Text("Salin Log")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { lastCrash = null }) {
+                            Text("Tutup")
+                        }
+                    },
+                )
+            }
             val theme by AppSettings.themeMode.collectAsStateWithLifecycle()
             val appFont by AppSettings.appFont.collectAsStateWithLifecycle()
             val highPerformance by AppSettings.highPerformanceMode.collectAsStateWithLifecycle()

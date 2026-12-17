@@ -49,7 +49,7 @@ object DeviceAudioCapabilities {
         if (audioManager == null) return false
 
         // 1. Android 13+ Spatializer check (used by OEM Dolby Atmos / spatial audio HALs)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val spatializerSupported = runCatching {
                 val spatializer = audioManager.spatializer
                 spatializer.isAvailable && spatializer.isEnabled
