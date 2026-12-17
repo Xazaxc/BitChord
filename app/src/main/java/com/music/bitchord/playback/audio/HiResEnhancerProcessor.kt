@@ -15,8 +15,9 @@ import kotlin.math.tanh
  */
 class HiResEnhancerProcessor : FloatAudioProcessor {
 
+    /** Enabled only when explicitly activated for lossy/standard streams; off by default so an idle DspChain stays bit-exact. */
     @Volatile
-    var enabled: Boolean = true
+    var enabled: Boolean = false
 
     /** Set true while playing a verified lossless stream so bit-exact audio stays untouched. */
     @Volatile

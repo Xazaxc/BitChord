@@ -1160,14 +1160,11 @@ object SourceResolver {
                     if (wins) best = source to stream
                 }
                 // Playback needs the first usable answer so sound can start.
-                // However, when Auto Lossless is active and we asked for Lossless,
-                // don't let a fast lossy source cancel slower lossless-capable sources
-                // before they get a chance to answer.
-                val hasGenuineLossless = best?.second?.let { LosslessVerifier.isGenuineLossless(it.format, durationSec = it.durationSec) } == true
-                val losslessStillRunning = AppSettings.autoLossless.value &&
-                    request is StreamRequest.Lossless &&
-                    running.isNotEmpty()
-                if (best != null && !waitForAll && (hasGenuineLossless || !losslessStillRunning)) break
+                // An upgrade is different: it runs while audio is already
+                // playing, and its caller explicitly requested every source's
+                // patient result. Let every source finish so a fast lower tier
+                // cannot cancel a later, better rendition.
+                if (best != null && !waitForAll) break
             }
         } finally {
             running.forEach { it.cancel() }
