@@ -32,6 +32,9 @@ fun interface KaraokeMaskSource {
 class KaraokeProcessor {
     @Volatile var enabled = false
 
+    /** Enables Mid-Side DSP vocal attenuation when ML stem masks are unavailable on this device. */
+    @Volatile var dspFallbackEnabled = false
+
     /** The sliders, in [StemSeparator]'s stem order: 1 as recorded, 0 as much out as the stems find. */
     @Volatile var levels: FloatArray = FloatArray(StemSeparator.STEMS) { 1f }
 
@@ -89,7 +92,7 @@ class KaraokeProcessor {
         block.samples.copyInto(scratch, 0, 0, frames * 2)
         val source = if (pastBoundary) upcoming else current
         val vocalGain = levels.getOrElse(3) { 1f }.coerceIn(0f, 1f)
-        if (source == null && vocalGain < 0.99f) {
+        if (dspFallbackEnabled && source == null && vocalGain < 0.99f) {
             // Universal DSP fallback (Mid-Side center-channel vocal attenuation) for phones without ML stems.
             val samples = block.samples
             val cutAmount = 1f - vocalGain

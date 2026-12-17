@@ -8257,6 +8257,7 @@ class PlaybackService : MediaLibraryService() {
             val enhancer = com.music.bitchord.playback.audio.HiResEnhancerProcessor().apply {
                 enabled = AppSettings.autoLossless.value
             }
+            karaoke.dspFallbackEnabled = true
             val dspChain = DspChain(spatial, equalizer, transition, loudness, karaoke, enhancer)
             val precision = PrecisionAudioSink(
                 delegate = defaultSink,
