@@ -40,6 +40,7 @@ import com.music.bitchord.R
 import com.music.bitchord.data.backup.BackupFrequency
 import com.music.bitchord.data.backup.DriveAuth
 import com.music.bitchord.data.backup.DriveBackup
+import com.music.bitchord.data.backup.SafFolderBackup
 import com.music.bitchord.data.backup.RemoteDevice
 import com.music.bitchord.data.backup.ReplaySync
 import com.music.bitchord.ui.components.IosSwitch
@@ -99,6 +100,44 @@ fun DriveBackupScreen(
     val devices by DriveBackup.devices.collectAsStateWithLifecycle()
     val result by DriveBackup.result.collectAsStateWithLifecycle()
     val available = remember { DriveAuth.available(context) }
+    val safState by SafFolderBackup.state.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { SafFolderBackup.init(context) }
+
+    var safBusy by remember { mutableStateOf(false) }
+    val safFolderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri != null) {
+            SafFolderBackup.setFolderUri(context, uri)
+            scope.launch {
+                safBusy = true
+                SafFolderBackup.backupToFolderNow(context)
+                safBusy = false
+            }
+        }
+    }
+    val safExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                safBusy = true
+                SafFolderBackup.exportToFile(context, uri)
+                safBusy = false
+            }
+        }
+    }
+    val safRestoreLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                safBusy = true
+                SafFolderBackup.restoreFromFile(context, uri)
+                safBusy = false
+            }
+        }
+    }
 
     var connectError by remember { mutableStateOf<String?>(null) }
     // What to do once the consent sheet is answered: connecting is its own
@@ -131,10 +170,10 @@ fun DriveBackupScreen(
                 throw e
             } catch (e: ApiException) {
                 if (e.statusCode != CommonStatusCodes.CANCELED) {
-                    connectError = e.message ?: context.getString(R.string.unknown_error)
+                    connectError = friendlyDriveAuthError(e.message, context.getString(R.string.unknown_error))
                 }
             } catch (e: Exception) {
-                connectError = e.message ?: context.getString(R.string.unknown_error)
+                connectError = friendlyDriveAuthError(e.message, context.getString(R.string.unknown_error))
             }
         }
     }
@@ -156,7 +195,7 @@ fun DriveBackupScreen(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                connectError = e.message ?: context.getString(R.string.unknown_error)
+                connectError = friendlyDriveAuthError(e.message, context.getString(R.string.unknown_error))
             }
         }
     }
@@ -260,6 +299,51 @@ fun DriveBackupScreen(
                     onClick = onConfirmDisconnect,
                 )
             }
+        }
+
+        // ---- Drive / Folder Backup (SAF) ------------------------------------
+        SettingsGroup(
+            header = "Google Drive / Folder Backup",
+            footer = safState.lastStatus ?: "Pilih folder Google Drive atau penyimpanan HP untuk auto-backup terjadwal tanpa perlu registrasi API Console.",
+        ) {
+            SettingsRow(
+                icon = SfIcons.CloudDone,
+                title = "Backup ke Google Drive / File",
+                subtitle = if (safBusy) "Memproses…" else "Simpan file backup langsung via pemilih sistem Android",
+                enabled = !safBusy,
+                onClick = { safExportLauncher.launch("bitchord-backup.json") },
+            )
+            RowDivider()
+            SettingsRow(
+                icon = SfIcons.Cloud,
+                title = "Pulihkan dari Google Drive / File",
+                subtitle = "Muat ulang riwayat, playlist, dan pengaturan dari file backup",
+                enabled = !safBusy,
+                onClick = { safRestoreLauncher.launch(arrayOf("application/json", "*/*")) },
+            )
+            RowDivider()
+            SettingsRow(
+                icon = SfIcons.Phone,
+                title = if (safState.folderUri == null) "Pilih Folder Auto-Backup" else "Auto-Backup Terjadwal Aktif",
+                subtitle = if (safState.lastBackupAt > 0L) {
+                    "Terakhir: ${formatWhen(context, safState.lastBackupAt)}"
+                } else {
+                    "Cadangkan otomatis harian ke folder Google Drive / lokal"
+                },
+                value = if (safState.folderUri != null) "Sync" else null,
+                enabled = !safBusy,
+                onClick = {
+                    if (safState.folderUri == null) {
+                        safFolderPicker.launch(null)
+                    } else {
+                        scope.launch {
+                            safBusy = true
+                            SafFolderBackup.backupToFolderNow(context)
+                            safBusy = false
+                        }
+                    }
+                },
+            )
         }
 
         // ---- This phone -----------------------------------------------------
@@ -463,3 +547,15 @@ internal fun formatWhen(context: Context, millis: Long): String = DateUtils.form
     millis,
     DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH,
 )
+
+private fun friendlyDriveAuthError(raw: String?, fallback: String): String {
+    val msg = raw ?: return fallback
+    return if (msg.contains("UNREGISTERED_ON_API_CONSOLE", ignoreCase = true) ||
+        msg.contains("DEVELOPER_ERROR", ignoreCase = true) ||
+        msg.contains("10:", ignoreCase = true)
+    ) {
+        "Gunakan opsi Google Drive / Folder Backup di bawah (build ini memakai keystore khusus sehingga Play Services API Console dilewati)."
+    } else {
+        msg
+    }
+}

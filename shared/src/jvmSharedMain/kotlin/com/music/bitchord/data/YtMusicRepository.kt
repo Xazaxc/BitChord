@@ -782,6 +782,8 @@ object YtMusicRepository {
      * being read — see [moreSongs].
      */
     suspend fun browseSongs(browseId: String): Result<SongPage> = call("browse:$browseId") {
+        val cacheKey = "browse:$browseId"
+        SmartMemoryCache.get<SongPage>(cacheKey)?.let { return@call it }
         val response = Innertube.browse(browseId)
         val page = if (browseId.startsWith("MPREb")) {
             albumPageOf(response)
@@ -790,8 +792,12 @@ object YtMusicRepository {
         }
         // Only a playlist has an owner in the sense that matters — see
         // parsePlaylistOwned — and only its own first response can be asked.
-        if (!browseId.startsWith("VL")) page
+        val resolved = if (!browseId.startsWith("VL")) page
         else page.copy(owned = InnertubeParser.parsePlaylistOwned(response))
+        if (resolved.songs.isNotEmpty()) {
+            SmartMemoryCache.put(cacheKey, resolved)
+        }
+        resolved
     }
 
     /**

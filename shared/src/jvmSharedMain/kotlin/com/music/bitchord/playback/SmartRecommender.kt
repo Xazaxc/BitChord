@@ -24,6 +24,75 @@ import kotlin.math.min
  */
 object SmartRecommender {
 
+    enum class TimeMood {
+        MORNING_FRESH,
+        DAY_FOCUS,
+        EVENING_CHILL,
+        LATE_NIGHT,
+    }
+
+    data class DynamicPlaylist(
+        val id: String,
+        val title: String,
+        val subtitle: String,
+        val songs: List<Song>,
+    )
+
+    fun detectTimeMood(hourOfDay: Int = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)): TimeMood = when (hourOfDay) {
+        in 5..10 -> TimeMood.MORNING_FRESH
+        in 11..16 -> TimeMood.DAY_FOCUS
+        in 17..21 -> TimeMood.EVENING_CHILL
+        else -> TimeMood.LATE_NIGHT
+    }
+
+    fun buildDynamicPlaylists(
+        recentPlays: List<Song>,
+        unfinishedPodcasts: List<PodcastStateStore.ResumeEntry>,
+    ): List<DynamicPlaylist> {
+        val playlists = mutableListOf<DynamicPlaylist>()
+        val topMusic = recentPlays
+            .filterNot { it.isPodcast }
+            .groupingBy { it.videoId }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .mapNotNull { entry -> recentPlays.firstOrNull { it.videoId == entry.key } }
+            .take(25)
+        if (topMusic.isNotEmpty()) {
+            playlists += DynamicPlaylist(
+                id = "smart:most_played",
+                title = "Sering Diputar",
+                subtitle = "${topMusic.size} lagu favoritmu",
+                songs = topMusic,
+            )
+        }
+        val continueListening = unfinishedPodcasts.mapNotNull { entry ->
+            recentPlays.firstOrNull { it.videoId == entry.videoId }
+        }.take(20)
+        if (continueListening.isNotEmpty()) {
+            playlists += DynamicPlaylist(
+                id = "smart:continue_podcasts",
+                title = "Lanjutkan Podcast",
+                subtitle = "${continueListening.size} episode belum selesai",
+                songs = continueListening,
+            )
+        }
+        val rediscover = recentPlays
+            .filterNot { it.isPodcast }
+            .distinctBy { it.videoId }
+            .drop(10)
+            .take(20)
+        if (rediscover.isNotEmpty()) {
+            playlists += DynamicPlaylist(
+                id = "smart:rediscover",
+                title = "Putar Lagi",
+                subtitle = "Lagu lama yang cocok didengar ulang",
+                songs = rediscover,
+            )
+        }
+        return playlists
+    }
+
     data class TasteSignals(
         /** Artists the user completed or liked in this session (artist key -> weight). */
         val affinityArtists: Map<String, Double> = emptyMap(),
@@ -251,6 +320,9 @@ object SmartRecommender {
             // Gentle vocal-flow continuity (avoid jarring vocal <-> pure instrumental jumps unless close).
             val vocalDiff = abs(seedAnalysis.vocalProbability - candidateAnalysis.vocalProbability)
             score += max(0.0, 0.35 - vocalDiff * 0.5)
+
+            // Time-of-day mood alignment (#17).
+            score += timeMoodBonus(candEnergy, candidateAnalysis.bpm)
         }
 
         // Duration sanity: avoid super-short clips (<45s) or >12m tracks unless listening to podcasts.
@@ -370,6 +442,16 @@ object SmartRecommender {
             ordered += anchor
         }
         return ordered
+    }
+
+    private fun timeMoodBonus(energy: Double?, bpm: Double): Double {
+        val mood = detectTimeMood()
+        return when (mood) {
+            TimeMood.MORNING_FRESH -> if (bpm in 90.0..128.0) 0.25 else 0.0
+            TimeMood.DAY_FOCUS -> if (energy != null && energy in 0.25..0.65) 0.25 else 0.0
+            TimeMood.EVENING_CHILL -> if (energy != null && energy < 0.55) 0.25 else 0.0
+            TimeMood.LATE_NIGHT -> if ((energy != null && energy < 0.45) || (bpm in 1.0..95.0)) 0.3 else 0.0
+        }
     }
 
     private fun meanEnergy(analysis: TrackAnalysis): Double? {

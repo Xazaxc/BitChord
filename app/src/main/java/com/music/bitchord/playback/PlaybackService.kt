@@ -1734,6 +1734,9 @@ class PlaybackService : MediaLibraryService() {
         localBitrateCache.clear()
         measuredBitrateCache.clear()
         QualityUpgrade.forgetLastSession()
+        com.music.bitchord.data.backup.SafFolderBackup.init(this)
+        SmartPlaybackController.refreshDeviceContext(this)
+        serviceScope.launch { SmartCacheManager.trimIfNeeded(this@PlaybackService) }
 
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this)
@@ -4991,14 +4994,46 @@ class PlaybackService : MediaLibraryService() {
         val prevSong = listenBrainzSong
         val prevStart = listenBrainzStartMs
         if (prevSong != null) {
+            if (prevSong.isPodcast && lastPositionSeconds >= 5L) {
+                PodcastStateStore.recordPosition(
+                    videoId = prevSong.videoId,
+                    title = prevSong.title,
+                    positionMs = lastPositionSeconds * 1_000L,
+                    durationMs = listenBrainzDurationMs ?: 0L,
+                )
+            }
             if (ended) {
                 com.music.bitchord.playback.SmartRecommender.recordPositivePlay(prevSong, 1.2)
+                SmartAudioProfile.onSmoothPlayback()
             } else if (lastPositionSeconds in 1L..25L) {
                 com.music.bitchord.playback.SmartRecommender.recordEarlySkip(prevSong)
             } else if (lastPositionSeconds >= 60L) {
                 com.music.bitchord.playback.SmartRecommender.recordPositivePlay(prevSong, 0.8)
+                SmartAudioProfile.onSmoothPlayback()
             }
         }
+        if (newSong != null) {
+            if (newSong.isPodcast) {
+                val resumeMs = PodcastStateStore.getResumePositionMs(newSong.videoId)
+                if (resumeMs != null && resumeMs > 5_000L && exoPlayer.currentPosition < 5_000L) {
+                    exoPlayer.seekTo(resumeMs)
+                }
+            }
+            val targetSpeed = PodcastStateStore.effectiveSpeed(newSong.isPodcast)
+            if (kotlin.math.abs(exoPlayer.playbackParameters.speed - targetSpeed) > 0.01f) {
+                exoPlayer.setPlaybackSpeed(targetSpeed)
+            }
+        }
+        SmartPlaybackController.refreshDeviceContext(this@PlaybackService)
+        val snapshotSongs = (0 until exoPlayer.mediaItemCount).mapNotNull { idx ->
+            exoPlayer.getMediaItemAt(idx).toSong()
+        }
+        SmartPlaybackController.saveQueueSnapshot(
+            this@PlaybackService,
+            snapshotSongs,
+            exoPlayer.currentMediaItemIndex,
+            exoPlayer.currentPosition,
+        )
         if (prevSong != null && ended && prevStart > 0L) {
             submitListenBrainzFinished(prevSong, prevStart, listenBrainzDurationMs)
             if (!resonanceAlreadyCounted(prevStart)) {
