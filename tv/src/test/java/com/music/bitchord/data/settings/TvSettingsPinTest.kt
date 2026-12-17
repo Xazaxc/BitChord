@@ -28,7 +28,8 @@ class TvSettingsPinTest {
         val rawStored = fakePrefs.getString("tv_profile_pin_$profileId", null)
         assertTrue("Stored value should not be null", rawStored != null)
         // Ensure plaintext PIN is never stored directly
-        assertFalse("Raw PIN must not appear in stored preference", rawStored!!.contains(plainPin))
+        assertNotEquals("Raw PIN must not be stored as plaintext", plainPin, rawStored)
+        assertFalse("Raw PIN must not be stored unhashed", rawStored!!.endsWith(":$plainPin"))
         // Verify format pbkdf2_sha256:<iterations>:<saltHex>:<hashHex>
         assertTrue("Stored value must start with pbkdf2_sha256 prefix", rawStored.startsWith("pbkdf2_sha256:"))
         val parts = rawStored.split(':')

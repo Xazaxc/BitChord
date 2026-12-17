@@ -3256,6 +3256,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * before the last song has been found.
      */
     private fun openSpotifyPage(browseId: String, title: String, subtitle: String, thumbnailUrl: String?) {
+        val playlistId = browseId.removePrefix(SPOTIFY_PAGE_PREFIX)
+        if (playlistId.startsWith("album:") || playlistId.startsWith("artist:") || playlistId.startsWith("show:")) {
+            viewModelScope.launch {
+                val filter = when {
+                    playlistId.startsWith("artist:") -> SearchFilter.ARTISTS
+                    playlistId.startsWith("show:") -> SearchFilter.PODCASTS
+                    else -> SearchFilter.ALBUMS
+                }
+                val query = listOfNotNull(
+                    title.takeIf { it.isNotBlank() },
+                    subtitle.takeIf { it.isNotBlank() && it != "Artist" && it != "Album" && it != "Podcast" },
+                ).joinToString(" ")
+                val hit = YtMusicRepository.search(query, filter).getOrNull()
+                    ?.filterIsInstance<SearchResult.Browse>()
+                    ?.firstOrNull()
+                    ?.item
+                if (hit != null) {
+                    openDetail(hit.browseId, hit.title, hit.subtitle, hit.thumbnailUrl ?: thumbnailUrl, hit.type)
+                }
+            }
+            return
+        }
         _detailStack.value += DetailPage(
             browseId = browseId,
             title = title,

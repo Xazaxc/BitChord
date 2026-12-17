@@ -115,10 +115,7 @@ object SpotifyLibrary {
 
     private fun playlistPage(headers: Map<String, String>, offset: Int): Triple<List<SpotifyPlaylist>, Int, Int> {
         val variables = buildJsonObject {
-            putJsonArray("filters") {
-                add("Playlists")
-                add("Podcasts & Shows")
-            }
+            putJsonArray("filters") {}
             put("order", null as String?)
             put("textFilter", "")
             putJsonArray("features") {
@@ -227,19 +224,56 @@ internal fun parsePlaylistPage(root: JsonObject): Triple<List<SpotifyPlaylist>, 
     val rawItems = library.arr("items").orEmpty()
     val items = rawItems.mapNotNull { element ->
         val wrapper = element.jsonObject.obj("item") ?: return@mapNotNull null
-        val typeName = wrapper.str("__typename").orEmpty()
-        if (!typeName.contains("Playlist", ignoreCase = true)) return@mapNotNull null
         val data = wrapper.obj("data") ?: return@mapNotNull null
-        if (data.str("__typename") != "Playlist") return@mapNotNull null
-        val uri = wrapper.str("_uri") ?: return@mapNotNull null
-        val name = data.str("name").orEmpty()
-        if (name.isBlank()) return@mapNotNull null
-        SpotifyPlaylist(
-            id = uri.substringAfterLast(":"),
-            name = name,
-            owner = data.obj("ownerV2")?.obj("data")?.str("name"),
-            imageUrl = coverUrl(data.obj("images")),
-        )
+        val uri = wrapper.str("_uri") ?: data.str("uri") ?: return@mapNotNull null
+        val dataType = data.str("__typename").orEmpty()
+        val rawId = uri.substringAfterLast(":")
+        when {
+            dataType == "Playlist" -> {
+                val name = data.str("name").orEmpty()
+                if (name.isBlank()) return@mapNotNull null
+                SpotifyPlaylist(
+                    id = rawId,
+                    name = name,
+                    owner = data.obj("ownerV2")?.obj("data")?.str("name"),
+                    imageUrl = coverUrl(data.obj("images")),
+                )
+            }
+            dataType == "Album" || uri.contains(":album:") -> {
+                val name = data.str("name").orEmpty()
+                if (name.isBlank()) return@mapNotNull null
+                val artist = data.obj("artists")?.arr("items")?.firstOrNull()
+                    ?.jsonObject?.obj("profile")?.str("name")
+                SpotifyPlaylist(
+                    id = "album:$rawId",
+                    name = name,
+                    owner = artist ?: "Album",
+                    imageUrl = data.obj("coverArt")?.arr("sources")?.lastUrl() ?: coverUrl(data.obj("coverArt")),
+                )
+            }
+            dataType == "Artist" || uri.contains(":artist:") -> {
+                val name = data.obj("profile")?.str("name") ?: data.str("name").orEmpty()
+                if (name.isBlank()) return@mapNotNull null
+                SpotifyPlaylist(
+                    id = "artist:$rawId",
+                    name = name,
+                    owner = "Artist",
+                    imageUrl = data.obj("visuals")?.obj("avatarImage")?.arr("sources")?.lastUrl(),
+                )
+            }
+            dataType.contains("Podcast", ignoreCase = true) || dataType.contains("Show", ignoreCase = true) || uri.contains(":show:") -> {
+                val name = data.str("name").orEmpty()
+                if (name.isBlank()) return@mapNotNull null
+                val publisher = data.obj("publisher")?.str("name")
+                SpotifyPlaylist(
+                    id = "show:$rawId",
+                    name = name,
+                    owner = publisher ?: "Podcast",
+                    imageUrl = data.obj("coverArt")?.arr("sources")?.lastUrl() ?: coverUrl(data.obj("coverArt")),
+                )
+            }
+            else -> null
+        }
     }
     return Triple(items, library.int("totalCount") ?: rawItems.size, rawItems.size)
 }
