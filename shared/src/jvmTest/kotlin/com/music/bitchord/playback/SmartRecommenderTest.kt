@@ -125,4 +125,12 @@ class SmartRecommenderTest {
         // First pick shouldn't be Artist A because seed is Artist A.
         assertTrue(picked.first().artist != "Artist A")
     }
+
+    @Test
+    fun `rewards harmonically compatible relative minor and fifths keys`() {
+        assertTrue(SmartRecommender.harmonicCompatibilityBonus("C", "C") > 0.7)
+        assertTrue(SmartRecommender.harmonicCompatibilityBonus("C", "Am") > 0.5)
+        assertTrue(SmartRecommender.harmonicCompatibilityBonus("C", "G") > 0.4)
+        assertEquals(0.0, SmartRecommender.harmonicCompatibilityBonus("C", "F#"))
+    }
 }

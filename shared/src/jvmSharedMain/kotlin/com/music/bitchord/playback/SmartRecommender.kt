@@ -235,20 +235,82 @@ object SmartRecommender {
             }
 
             if (seedAnalysis.key.isNotBlank() && candidateAnalysis.key.isNotBlank()) {
-                if (seedAnalysis.key.equals(candidateAnalysis.key, ignoreCase = true)) {
-                    score += 0.65
-                }
+                score += harmonicCompatibilityBonus(seedAnalysis.key, candidateAnalysis.key)
             }
 
             val seedEnergy = meanEnergy(seedAnalysis)
             val candEnergy = meanEnergy(candidateAnalysis)
             if (seedEnergy != null && candEnergy != null) {
                 val energyDiff = abs(seedEnergy - candEnergy)
-                score += max(0.0, 0.75 - energyDiff * 1.5)
+                score += max(0.0, 0.85 - energyDiff * 1.6)
             }
+
+            // Gentle vocal-flow continuity (avoid jarring vocal <-> pure instrumental jumps unless close).
+            val vocalDiff = abs(seedAnalysis.vocalProbability - candidateAnalysis.vocalProbability)
+            score += max(0.0, 0.35 - vocalDiff * 0.5)
+        }
+
+        // Duration sanity: avoid super-short clips (<45s) or >12m tracks unless the seed itself is like that.
+        val candDur = parseDurationSeconds(candidate.durationText)
+        if (candDur != null && (candDur < 45 || candDur > 720)) {
+            score -= 1.0
         }
 
         return score
+    }
+
+    internal fun harmonicCompatibilityBonus(seedKey: String, candidateKey: String): Double {
+        if (seedKey.equals(candidateKey, ignoreCase = true)) return 0.75
+        val s = parseCamelotPosition(seedKey) ?: return 0.0
+        val c = parseCamelotPosition(candidateKey) ?: return 0.0
+        val circleDist = min(abs(s.first - c.first), 12 - abs(s.first - c.first))
+        return when {
+            s.first == c.first && s.second != c.second -> 0.55 // Relative major/minor
+            circleDist == 1 && s.second == c.second -> 0.45    // Adjacent fifths (+/- 1)
+            else -> 0.0
+        }
+    }
+
+    private fun parseCamelotPosition(raw: String): Pair<Int, Boolean>? {
+        val trimmed = raw.trim().lowercase()
+        val isMinor = trimmed.endsWith("m") || trimmed.contains("minor")
+        val root = trimmed
+            .removeSuffix("minor")
+            .removeSuffix("major")
+            .removeSuffix("maj")
+            .removeSuffix("min")
+            .removeSuffix("m")
+            .trim()
+            .replace('♯', '#')
+            .replace('♭', 'b')
+        val fifthsIndex = when (root) {
+            "c" -> 0
+            "g" -> 1
+            "d" -> 2
+            "a" -> 3
+            "e" -> 4
+            "b", "cb" -> 5
+            "f#", "gb" -> 6
+            "db", "c#" -> 7
+            "ab", "g#" -> 8
+            "eb", "d#" -> 9
+            "bb", "a#" -> 10
+            "f" -> 11
+            else -> return null
+        }
+        // Shift minor keys by +3 on the circle of fifths so relative major/minor share the same index.
+        val camelot = if (isMinor) (fifthsIndex + 3) % 12 else fifthsIndex
+        return camelot to isMinor
+    }
+
+    private fun parseDurationSeconds(text: String?): Int? {
+        if (text.isNullOrBlank()) return null
+        val parts = text.trim().split(":").mapNotNull { it.toIntOrNull() }
+        return when (parts.size) {
+            2 -> parts[0] * 60 + parts[1]
+            3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+            else -> null
+        }
     }
 
     private fun meanEnergy(analysis: TrackAnalysis): Double? {
@@ -265,7 +327,7 @@ object SmartRecommender {
     }
 
     private val VARIANT_NOISE = Regex(
-        """\b(?:karaoke|instrumental|sped\s*up|nightcore|slowed|reverb|8d\s*audio|bass\s*boosted|ringtone|cover\s+by)\b""",
+        """\b(?:karaoke|instrumental|acapella|a\s*capella|sped\s*up|nightcore|slowed|reverb|8d\s*audio|bass\s*boosted|ringtone|acoustic\s+cover|cover\s+by)\b""",
         RegexOption.IGNORE_CASE,
     )
 }

@@ -3239,6 +3239,7 @@ private val CORE_SETTINGS_CATEGORIES = listOf(
     SettingsCategory.APPEARANCE,
     SettingsCategory.DOWNLOADS,
     SettingsCategory.LOCAL_MUSIC,
+    SettingsCategory.YOUR_DATA,
     SettingsCategory.LANGUAGE,
 )
 
@@ -3247,7 +3248,6 @@ private val ADVANCED_SETTINGS_CATEGORIES = listOf(
     SettingsCategory.PERFORMANCE,
     SettingsCategory.STORAGE,
     SettingsCategory.NETWORK,
-    SettingsCategory.YOUR_DATA,
     SettingsCategory.MISCELLANEOUS,
 )
 
