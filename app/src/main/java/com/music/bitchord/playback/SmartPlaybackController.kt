@@ -23,8 +23,17 @@ import kotlinx.serialization.json.Json
 object SmartPlaybackController {
 
     @Serializable
+    data class PersistedTrack(
+        val videoId: String,
+        val title: String,
+        val artist: String,
+        val thumbnailUrl: String? = null,
+        val isPodcast: Boolean = false,
+    )
+
+    @Serializable
     data class PersistedQueueState(
-        val songs: List<Song>,
+        val songs: List<PersistedTrack>,
         val currentIndex: Int,
         val positionMs: Long,
         val savedAtMs: Long,
@@ -119,7 +128,15 @@ object SmartPlaybackController {
     ) {
         if (songs.isEmpty()) return
         val snapshot = PersistedQueueState(
-            songs = songs.take(150),
+            songs = songs.take(150).map {
+                PersistedTrack(
+                    videoId = it.videoId,
+                    title = it.title,
+                    artist = it.artist,
+                    thumbnailUrl = it.thumbnailUrl,
+                    isPodcast = it.isPodcast,
+                )
+            },
             currentIndex = currentIndex.coerceIn(0, songs.lastIndex),
             positionMs = positionMs.coerceAtLeast(0L),
             savedAtMs = System.currentTimeMillis(),

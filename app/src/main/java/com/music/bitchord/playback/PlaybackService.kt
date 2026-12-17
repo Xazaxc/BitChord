@@ -1736,7 +1736,7 @@ class PlaybackService : MediaLibraryService() {
         QualityUpgrade.forgetLastSession()
         com.music.bitchord.data.backup.SafFolderBackup.init(this)
         SmartPlaybackController.refreshDeviceContext(this)
-        serviceScope.launch { SmartCacheManager.trimIfNeeded(this@PlaybackService) }
+        scope.launch { SmartCacheManager.trimIfNeeded(this@PlaybackService) }
 
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this)
