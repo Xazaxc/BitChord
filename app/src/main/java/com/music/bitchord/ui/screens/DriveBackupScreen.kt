@@ -170,10 +170,18 @@ fun DriveBackupScreen(
                 throw e
             } catch (e: ApiException) {
                 if (e.statusCode != CommonStatusCodes.CANCELED) {
-                    connectError = friendlyDriveAuthError(e.message, context.getString(R.string.unknown_error))
+                    if (isUnregisteredApiError(e.message)) {
+                        safFolderPicker.launch(null)
+                    } else {
+                        connectError = friendlyDriveAuthError(e.message, context.getString(R.string.unknown_error))
+                    }
                 }
             } catch (e: Exception) {
-                connectError = friendlyDriveAuthError(e.message, context.getString(R.string.unknown_error))
+                if (isUnregisteredApiError(e.message)) {
+                    safFolderPicker.launch(null)
+                } else {
+                    connectError = friendlyDriveAuthError(e.message, context.getString(R.string.unknown_error))
+                }
             }
         }
     }
@@ -270,37 +278,6 @@ fun DriveBackupScreen(
             )
         }
 
-        // ---- Account --------------------------------------------------------
-        SettingsGroup(
-            header = stringResource(R.string.drive_account_header),
-            footer = connectError?.let { stringResource(R.string.drive_connect_failed, it) },
-        ) {
-            val account = settings.account
-            when {
-                account == null -> SettingsRow(
-                    icon = SfIcons.Person,
-                    title = stringResource(R.string.drive_connect),
-                    subtitle = stringResource(R.string.drive_connect_subtitle),
-                    onClick = { signIn(afterConnect) },
-                )
-                settings.needsSignIn -> SettingsRow(
-                    icon = SfIcons.Warning,
-                    title = account,
-                    subtitle = stringResource(R.string.drive_sign_in_again_subtitle),
-                    value = stringResource(R.string.drive_sign_in_again),
-                    onClick = { signIn {} },
-                )
-                else -> SettingsRow(
-                    icon = SfIcons.Person,
-                    title = settings.accountName ?: account,
-                    subtitle = account.takeIf { settings.accountName != null },
-                    value = stringResource(R.string.disconnect),
-                    enabled = !running,
-                    onClick = onConfirmDisconnect,
-                )
-            }
-        }
-
         // ---- Drive / Folder Backup (SAF) ------------------------------------
         SettingsGroup(
             header = "Google Drive / Folder Backup",
@@ -344,6 +321,37 @@ fun DriveBackupScreen(
                     }
                 },
             )
+        }
+
+        // ---- Account --------------------------------------------------------
+        SettingsGroup(
+            header = stringResource(R.string.drive_account_header),
+            footer = connectError?.let { stringResource(R.string.drive_connect_failed, it) },
+        ) {
+            val account = settings.account
+            when {
+                account == null -> SettingsRow(
+                    icon = SfIcons.Person,
+                    title = stringResource(R.string.drive_connect),
+                    subtitle = stringResource(R.string.drive_connect_subtitle),
+                    onClick = { signIn(afterConnect) },
+                )
+                settings.needsSignIn -> SettingsRow(
+                    icon = SfIcons.Warning,
+                    title = account,
+                    subtitle = stringResource(R.string.drive_sign_in_again_subtitle),
+                    value = stringResource(R.string.drive_sign_in_again),
+                    onClick = { signIn {} },
+                )
+                else -> SettingsRow(
+                    icon = SfIcons.Person,
+                    title = settings.accountName ?: account,
+                    subtitle = account.takeIf { settings.accountName != null },
+                    value = stringResource(R.string.disconnect),
+                    enabled = !running,
+                    onClick = onConfirmDisconnect,
+                )
+            }
         }
 
         // ---- This phone -----------------------------------------------------
@@ -548,13 +556,17 @@ internal fun formatWhen(context: Context, millis: Long): String = DateUtils.form
     DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH,
 )
 
-private fun friendlyDriveAuthError(raw: String?, fallback: String): String {
-    val msg = raw ?: return fallback
-    return if (msg.contains("UNREGISTERED_ON_API_CONSOLE", ignoreCase = true) ||
+private fun isUnregisteredApiError(raw: String?): Boolean {
+    val msg = raw ?: return false
+    return msg.contains("UNREGISTERED_ON_API_CONSOLE", ignoreCase = true) ||
         msg.contains("DEVELOPER_ERROR", ignoreCase = true) ||
         msg.contains("10:", ignoreCase = true)
-    ) {
-        "Gunakan opsi Google Drive / Folder Backup di bawah (build ini memakai keystore khusus sehingga Play Services API Console dilewati)."
+}
+
+private fun friendlyDriveAuthError(raw: String?, fallback: String): String {
+    val msg = raw ?: return fallback
+    return if (isUnregisteredApiError(msg)) {
+        "Gunakan opsi Google Drive / Folder Backup di atas (build ini memakai keystore khusus sehingga Play Services API Console dilewati)."
     } else {
         msg
     }
