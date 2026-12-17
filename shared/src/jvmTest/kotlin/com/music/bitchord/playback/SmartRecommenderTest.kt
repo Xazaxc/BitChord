@@ -133,4 +133,18 @@ class SmartRecommenderTest {
         assertTrue(SmartRecommender.harmonicCompatibilityBonus("C", "G") > 0.4)
         assertEquals(0.0, SmartRecommender.harmonicCompatibilityBonus("C", "F#"))
     }
+
+    @Test
+    fun `orders playlist smoothly by BPM and harmonic flow`() {
+        val current = song("cur", "Start", "Artist A")
+        val p1 = song("p1", "Fast Jump", "Artist B")
+        val p2 = song("p2", "Smooth Groove", "Artist C")
+        val analyses = mapOf(
+            "cur" to TrackAnalysis(status = TrackAnalysis.STATUS_READY, trackId = "cur", bpm = 120.0, key = "C"),
+            "p1" to TrackAnalysis(status = TrackAnalysis.STATUS_READY, trackId = "p1", bpm = 175.0, key = "F#"),
+            "p2" to TrackAnalysis(status = TrackAnalysis.STATUS_READY, trackId = "p2", bpm = 122.0, key = "Am"),
+        )
+        val ordered = SmartRecommender.orderPlaylistByBpmAndFlow(current, listOf(p1, p2)) { analyses[it] }
+        assertEquals(listOf("p2", "p1"), ordered.map { it.videoId })
+    }
 }

@@ -105,8 +105,15 @@ object MusicOnlyPlayback {
         return isActive() && videoId !in kept.value && videoId !in settled.value
     }
 
-    /** A download has no `bitchord` URI, so it is never converted: it is what's on the device. */
-    fun wants(item: MediaItem): Boolean = item.localConfiguration?.uri?.let(::holds) == true
+    /** A download has no `bitchord` URI, so it is never converted: it is what's on the device. Podcasts keep video view. */
+    fun wants(item: MediaItem): Boolean {
+        val title = item.mediaMetadata.title?.toString().orEmpty()
+        val artist = item.mediaMetadata.artist?.toString().orEmpty()
+        if (PODCAST_REGEX.containsMatchIn(title) || PODCAST_REGEX.containsMatchIn(artist)) return false
+        return item.localConfiguration?.uri?.let(::holds) == true
+    }
+
+    private val PODCAST_REGEX = Regex("""\b(?:podcast|episode|talk|interview)\b""", RegexOption.IGNORE_CASE)
 
     /** [videoId] plays as itself: no audio version, or none in time. */
     fun settle(videoId: String) = decide { settled.update { it + videoId } }

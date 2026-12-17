@@ -318,6 +318,60 @@ object SmartRecommender {
         }
     }
 
+    /**
+     * Orders an upcoming playlist/queue by smooth BPM progression, Camelot harmonic
+     * compatibility, energy continuity, and artist diversity.
+     */
+    fun orderPlaylistByBpmAndFlow(
+        current: Song?,
+        upcoming: List<Song>,
+        analysisFor: (String) -> TrackAnalysis? = { null },
+    ): List<Song> {
+        if (upcoming.size <= 1) return upcoming
+        val remaining = upcoming.toMutableList()
+        val ordered = mutableListOf<Song>()
+        var anchor = current ?: remaining.removeAt(0).also { ordered += it }
+
+        while (remaining.isNotEmpty()) {
+            val anchorAnalysis = analysisFor(anchor.videoId)?.takeIf { it.isUsable }
+            val anchorArtists = QueueBuilder.artistSet(anchor.artist)
+            var bestIdx = 0
+            var bestScore = Double.NEGATIVE_INFINITY
+
+            for (i in remaining.indices) {
+                val cand = remaining[i]
+                val candAnalysis = analysisFor(cand.videoId)?.takeIf { it.isUsable }
+                var score = 0.0
+                if (anchorAnalysis != null && candAnalysis != null) {
+                    if (anchorAnalysis.bpm > 0 && candAnalysis.bpm > 0) {
+                        val aligned = alignTempoOctave(anchorAnalysis.bpm, candAnalysis.bpm)
+                        val diff = abs(aligned - anchorAnalysis.bpm) / anchorAnalysis.bpm
+                        score += 2.0 * exp(-(diff * diff) / (2.0 * 0.12 * 0.12))
+                    }
+                    if (anchorAnalysis.key.isNotBlank() && candAnalysis.key.isNotBlank()) {
+                        score += harmonicCompatibilityBonus(anchorAnalysis.key, candAnalysis.key)
+                    }
+                    val e1 = meanEnergy(anchorAnalysis)
+                    val e2 = meanEnergy(candAnalysis)
+                    if (e1 != null && e2 != null) {
+                        score += max(0.0, 0.8 - abs(e1 - e2) * 1.5)
+                    }
+                }
+                val candArtists = QueueBuilder.artistSet(cand.artist)
+                if (candArtists.any { it in anchorArtists }) score -= 1.2
+                // Mild tie-breaker preserving original playlist proximity
+                score -= i * 0.01
+                if (score > bestScore) {
+                    bestScore = score
+                    bestIdx = i
+                }
+            }
+            anchor = remaining.removeAt(bestIdx)
+            ordered += anchor
+        }
+        return ordered
+    }
+
     private fun meanEnergy(analysis: TrackAnalysis): Double? {
         if (analysis.energyCurve.isEmpty()) return null
         var sum = 0.0
