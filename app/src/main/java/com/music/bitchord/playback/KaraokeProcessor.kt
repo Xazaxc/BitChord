@@ -88,23 +88,21 @@ class KaraokeProcessor {
         if (scratch.size < frames * 2) scratch = FloatArray(frames * 2)
         block.samples.copyInto(scratch, 0, 0, frames * 2)
         val source = if (pastBoundary) upcoming else current
-        if (source == null) {
+        val vocalGain = levels.getOrElse(3) { 1f }.coerceIn(0f, 1f)
+        if (source == null && vocalGain < 0.99f) {
             // Universal DSP fallback (Mid-Side center-channel vocal attenuation) for phones without ML stems.
-            val vocalGain = levels.getOrElse(3) { 1f }.coerceIn(0f, 1f)
-            if (vocalGain < 0.99f) {
-                val samples = block.samples
-                val cutAmount = 1f - vocalGain
-                var idx = 0
-                for (i in 0 until frames) {
-                    val l = samples[idx]
-                    val r = samples[idx + 1]
-                    val mid = (l + r) * 0.5f
-                    val side = (l - r) * 0.5f
-                    val attenuatedMid = mid * (1f - cutAmount * 0.85f)
-                    samples[idx] = attenuatedMid + side
-                    samples[idx + 1] = attenuatedMid - side
-                    idx += 2
-                }
+            val samples = block.samples
+            val cutAmount = 1f - vocalGain
+            var idx = 0
+            for (i in 0 until frames) {
+                val l = samples[idx]
+                val r = samples[idx + 1]
+                val mid = (l + r) * 0.5f
+                val side = (l - r) * 0.5f
+                val attenuatedMid = mid * (1f - cutAmount * 0.85f)
+                samples[idx] = attenuatedMid + side
+                samples[idx + 1] = attenuatedMid - side
+                idx += 2
             }
             fed += frames
             return
@@ -112,7 +110,7 @@ class KaraokeProcessor {
         val offset = trackOffset
         active.process(scratch, frames, block.samples) { centre, channel, into ->
             val sample = centre + offset
-            sample >= 0 && source.sharesAt(sample, sampleRate, channel, into)
+            source != null && sample >= 0 && source.sharesAt(sample, sampleRate, channel, into)
         }
         fed += frames
     }

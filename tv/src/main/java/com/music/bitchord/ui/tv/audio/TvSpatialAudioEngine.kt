@@ -7,6 +7,7 @@ import com.music.bitchord.data.DebugLog as Log
  * Spatial Audio & 3D Surround Virtualizer Engine for TV speakers, soundbars, and headphones.
  * Expands stereo audio into a wide, immersive spatial soundstage.
  */
+@Suppress("DEPRECATION")
 object TvSpatialAudioEngine {
     private const val TAG = "TvSpatialAudioEngine"
     private var virtualizer: Virtualizer? = null
