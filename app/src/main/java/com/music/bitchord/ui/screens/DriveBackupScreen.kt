@@ -170,18 +170,10 @@ fun DriveBackupScreen(
                 throw e
             } catch (e: ApiException) {
                 if (e.statusCode != CommonStatusCodes.CANCELED) {
-                    if (isUnregisteredApiError(e.message)) {
-                        safFolderPicker.launch(null)
-                    } else {
-                        connectError = friendlyDriveAuthError(e.message, context.getString(R.string.unknown_error))
-                    }
-                }
-            } catch (e: Exception) {
-                if (isUnregisteredApiError(e.message)) {
-                    safFolderPicker.launch(null)
-                } else {
                     connectError = friendlyDriveAuthError(e.message, context.getString(R.string.unknown_error))
                 }
+            } catch (e: Exception) {
+                connectError = friendlyDriveAuthError(e.message, context.getString(R.string.unknown_error))
             }
         }
     }
@@ -278,51 +270,6 @@ fun DriveBackupScreen(
             )
         }
 
-        // ---- Drive / Folder Backup (SAF) ------------------------------------
-        SettingsGroup(
-            header = "Google Drive / Folder Backup",
-            footer = safState.lastStatus ?: "Pilih folder Google Drive atau penyimpanan HP untuk auto-backup terjadwal tanpa perlu registrasi API Console.",
-        ) {
-            SettingsRow(
-                icon = SfIcons.CloudDone,
-                title = "Backup ke Google Drive / File",
-                subtitle = if (safBusy) "Memproses…" else "Simpan file backup langsung via pemilih sistem Android",
-                enabled = !safBusy,
-                onClick = { safExportLauncher.launch("bitchord-backup.json") },
-            )
-            RowDivider()
-            SettingsRow(
-                icon = SfIcons.Cloud,
-                title = "Pulihkan dari Google Drive / File",
-                subtitle = "Muat ulang riwayat, playlist, dan pengaturan dari file backup",
-                enabled = !safBusy,
-                onClick = { safRestoreLauncher.launch(arrayOf("application/json", "*/*")) },
-            )
-            RowDivider()
-            SettingsRow(
-                icon = SfIcons.Phone,
-                title = if (safState.folderUri == null) "Pilih Folder Auto-Backup" else "Auto-Backup Terjadwal Aktif",
-                subtitle = if (safState.lastBackupAt > 0L) {
-                    "Terakhir: ${formatWhen(context, safState.lastBackupAt)}"
-                } else {
-                    "Cadangkan otomatis harian ke folder Google Drive / lokal"
-                },
-                value = if (safState.folderUri != null) "Sync" else null,
-                enabled = !safBusy,
-                onClick = {
-                    if (safState.folderUri == null) {
-                        safFolderPicker.launch(null)
-                    } else {
-                        scope.launch {
-                            safBusy = true
-                            SafFolderBackup.backupToFolderNow(context)
-                            safBusy = false
-                        }
-                    }
-                },
-            )
-        }
-
         // ---- Account --------------------------------------------------------
         SettingsGroup(
             header = stringResource(R.string.drive_account_header),
@@ -352,6 +299,51 @@ fun DriveBackupScreen(
                     onClick = onConfirmDisconnect,
                 )
             }
+        }
+
+        // ---- Manual / Scheduled Local & Drive File Backup (SAF) --------------
+        SettingsGroup(
+            header = "Cadangan File Lokal / Folder",
+            footer = safState.lastStatus ?: "Opsional: cadangkan atau pulihkan file JSON secara manual jika akun Google Drive belum terdaftar di API Console.",
+        ) {
+            SettingsRow(
+                icon = SfIcons.CloudDone,
+                title = "Ekspor Backup ke File",
+                subtitle = if (safBusy) "Memproses…" else "Simpan file backup JSON",
+                enabled = !safBusy,
+                onClick = { safExportLauncher.launch("bitchord-backup.json") },
+            )
+            RowDivider()
+            SettingsRow(
+                icon = SfIcons.Cloud,
+                title = "Pulihkan dari File",
+                subtitle = "Muat ulang riwayat, playlist, dan pengaturan dari file backup",
+                enabled = !safBusy,
+                onClick = { safRestoreLauncher.launch(arrayOf("application/json", "*/*")) },
+            )
+            RowDivider()
+            SettingsRow(
+                icon = SfIcons.Phone,
+                title = if (safState.folderUri == null) "Pilih Folder Auto-Backup" else "Auto-Backup Terjadwal Aktif",
+                subtitle = if (safState.lastBackupAt > 0L) {
+                    "Terakhir: ${formatWhen(context, safState.lastBackupAt)}"
+                } else {
+                    "Cadangkan otomatis harian ke folder pilihan"
+                },
+                value = if (safState.folderUri != null) "Sync" else null,
+                enabled = !safBusy,
+                onClick = {
+                    if (safState.folderUri == null) {
+                        safFolderPicker.launch(null)
+                    } else {
+                        scope.launch {
+                            safBusy = true
+                            SafFolderBackup.backupToFolderNow(context)
+                            safBusy = false
+                        }
+                    }
+                },
+            )
         }
 
         // ---- This phone -----------------------------------------------------

@@ -49,6 +49,9 @@ object SmartPlaybackController {
     var sleepRemainingMs: Long = 0L
         private set
 
+    @Volatile
+    var activeVideoPipEligible: Boolean = false
+
     fun startSleepTimer(
         scope: CoroutineScope,
         durationMinutes: Int,

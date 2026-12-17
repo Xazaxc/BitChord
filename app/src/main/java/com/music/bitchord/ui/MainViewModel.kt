@@ -503,9 +503,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (selected == null && embeddedPlain != null) {
                 _lyrics.value = embeddedPlain
                 _lyricsSource.value = null
+            } else if (selected != null) {
+                _lyrics.value = selected.lines
+                _lyricsSource.value = selected.source
+                val plainJoined = selected.lines.joinToString("\n") { it.text }
+                if (plainJoined.isNotBlank()) {
+                    com.music.bitchord.data.SmartMemoryCache.putLyrics(videoId, plainJoined)
+                }
             } else {
-                _lyrics.value = selected?.lines
-                _lyricsSource.value = selected?.source
+                val cached = com.music.bitchord.data.SmartMemoryCache.getLyrics(videoId)
+                _lyrics.value = cached?.lines()?.map {
+                    com.music.bitchord.data.lyrics.LyricLine(timeMs = 0L, text = it)
+                }
+                _lyricsSource.value = null
             }
             _lyricsChecked.value = true
         }

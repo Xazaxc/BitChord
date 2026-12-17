@@ -5013,6 +5013,7 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         if (newSong != null) {
+            SmartPlaybackController.activeVideoPipEligible = newSong.isPodcast || newSong.isVideo
             if (newSong.isPodcast) {
                 val resumeMs = PodcastStateStore.getResumePositionMs(newSong.videoId)
                 if (resumeMs != null && resumeMs > 5_000L && exoPlayer.currentPosition < 5_000L) {

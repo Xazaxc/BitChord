@@ -79,13 +79,13 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         mkdir -p release-apks
-        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit11-HP-universal.apk
-        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit11-HP-arm64.apk
-        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit11-TV-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit12-HP-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit12-HP-arm64.apk
+        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit12-TV-universal.apk
         gh release edit v1.11.1-custom \
-          --title "BitChord v1.11.1 (Edit #11)" \
-          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Untuk HP Android gunakan **BitChord-v1.11.1-Edit11-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit11-TV-universal.apk**."
+          --title "BitChord v1.11.1 (Edit #12)" \
+          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Untuk HP Android gunakan **BitChord-v1.11.1-Edit12-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit12-TV-universal.apk**."
         gh release upload v1.11.1-custom release-apks/*.apk --clobber
-        for old in BitChord-v1.11.1-Edit10-HP-universal.apk BitChord-v1.11.1-Edit10-HP-arm64.apk BitChord-v1.11.1-Edit10-TV-universal.apk; do
+        for old in BitChord-v1.11.1-Edit11-HP-universal.apk BitChord-v1.11.1-Edit11-HP-arm64.apk BitChord-v1.11.1-Edit11-TV-universal.apk; do
           gh release delete-asset v1.11.1-custom "$old" --yes || true
         done

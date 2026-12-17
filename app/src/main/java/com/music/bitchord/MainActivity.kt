@@ -605,6 +605,17 @@ class MainActivity : AppCompatActivity() {
         JamInviteLink.consume(intent)
         MusicLink.consume(intent)
     }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            com.music.bitchord.playback.SmartPlaybackController.activeVideoPipEligible
+        ) {
+            runCatching {
+                enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().build())
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
