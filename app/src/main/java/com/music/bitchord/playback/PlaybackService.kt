@@ -4990,6 +4990,15 @@ class PlaybackService : MediaLibraryService() {
         val ended = previousEnded
         val prevSong = listenBrainzSong
         val prevStart = listenBrainzStartMs
+        if (prevSong != null) {
+            if (ended) {
+                com.music.bitchord.playback.SmartRecommender.recordPositivePlay(prevSong, 1.2)
+            } else if (lastPositionSeconds in 1L..25L) {
+                com.music.bitchord.playback.SmartRecommender.recordEarlySkip(prevSong)
+            } else if (lastPositionSeconds >= 60L) {
+                com.music.bitchord.playback.SmartRecommender.recordPositivePlay(prevSong, 0.8)
+            }
+        }
         if (prevSong != null && ended && prevStart > 0L) {
             submitListenBrainzFinished(prevSong, prevStart, listenBrainzDurationMs)
             if (!resonanceAlreadyCounted(prevStart)) {

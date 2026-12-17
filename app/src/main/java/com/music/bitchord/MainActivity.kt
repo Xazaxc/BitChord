@@ -1976,22 +1976,35 @@ private fun BitChordApp(
     ) {
         if (browseId != null) {
             val credit = subtitle ?: context.getString(
-                if (type == BrowseType.ARTIST) R.string.artist else R.string.album,
+                when {
+                    type == BrowseType.ARTIST -> R.string.artist
+                    type == BrowseType.PLAYLIST || browseId.startsWith("MPSP") -> R.string.playlist
+                    else -> R.string.album
+                },
             )
             viewModel.openDetail(browseId, name, credit, artwork, type)
             return
         }
         scope.launch {
-            val filter = if (type == BrowseType.ARTIST) {
-                SearchFilter.ARTISTS
+            val filters = if (type == BrowseType.ARTIST) {
+                listOf(SearchFilter.ARTISTS, SearchFilter.PODCASTS)
             } else {
-                SearchFilter.ALBUMS
+                listOf(SearchFilter.ALBUMS, SearchFilter.PODCASTS, SearchFilter.PLAYLISTS, SearchFilter.ALL)
             }
             val query = listOfNotNull(name, subtitle).joinToString(" ")
-            val hit = YtMusicRepository.search(query, filter).getOrNull()
-                ?.filterIsInstance<SearchResult.Browse>()
-                ?.firstOrNull()
-                ?.item
+            val hit = filters.firstNotNullOfOrNull { filter ->
+                YtMusicRepository.search(query, filter).getOrNull()
+                    ?.filterIsInstance<SearchResult.Browse>()
+                    ?.firstOrNull()
+                    ?.item
+            } ?: if (!subtitle.isNullOrBlank()) {
+                filters.firstNotNullOfOrNull { filter ->
+                    YtMusicRepository.search(name, filter).getOrNull()
+                        ?.filterIsInstance<SearchResult.Browse>()
+                        ?.firstOrNull()
+                        ?.item
+                }
+            } else null
             if (hit == null) {
                 Toast.makeText(
                     context,
@@ -2931,11 +2944,25 @@ private fun BitChordApp(
                                 BrowseType.ARTIST,
                             )
                         } else {
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.couldnt_find, name),
-                                Toast.LENGTH_SHORT,
-                            ).show()
+                            val podcastHit = YtMusicRepository.search(name, SearchFilter.PODCASTS).getOrNull()
+                                ?.filterIsInstance<SearchResult.Browse>()
+                                ?.firstOrNull()
+                                ?.item
+                            if (podcastHit != null) {
+                                viewModel.openDetail(
+                                    podcastHit.browseId,
+                                    podcastHit.title,
+                                    podcastHit.subtitle,
+                                    podcastHit.thumbnailUrl,
+                                    podcastHit.type,
+                                )
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.couldnt_find, name),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
                         }
                     }
                 }

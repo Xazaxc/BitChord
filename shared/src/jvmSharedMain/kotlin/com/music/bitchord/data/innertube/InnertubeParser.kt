@@ -201,7 +201,7 @@ object InnertubeParser {
             type = when {
                 "ALBUM" in pageType -> BrowseType.ALBUM
                 "ARTIST" in pageType -> BrowseType.ARTIST
-                "PLAYLIST" in pageType -> BrowseType.PLAYLIST
+                "PLAYLIST" in pageType || "PODCAST_SHOW" in pageType -> BrowseType.PLAYLIST
                 else -> BrowseType.OTHER
             },
         )
@@ -855,6 +855,8 @@ object InnertubeParser {
             ?: return null
         val title = renderer.o("title").runs()
         if (title.isBlank()) return null
+        val secondTitleRuns = renderer.o("secondTitle").a("runs").orEmpty()
+        val showCredits = creditsOf(secondTitleRuns)
         return Song(
             videoId = videoId,
             title = title,
@@ -867,6 +869,8 @@ object InnertubeParser {
                 renderer.o("playbackProgress").o("musicPlaybackProgressRenderer")
                     .o("durationText").runs(),
             ),
+            albumId = showCredits.albumId,
+            albumName = showCredits.albumName ?: show,
             isPodcast = true,
             isExplicit = renderer.hasExplicitBadge(),
             feedbackToken = extractFeedbackToken(renderer),
@@ -1009,7 +1013,7 @@ object InnertubeParser {
             type = when {
                 "ALBUM" in pageType -> BrowseType.ALBUM
                 "ARTIST" in pageType -> BrowseType.ARTIST
-                "PLAYLIST" in pageType -> BrowseType.PLAYLIST
+                "PLAYLIST" in pageType || "PODCAST_SHOW" in pageType -> BrowseType.PLAYLIST
                 else -> BrowseType.OTHER
             },
         )
@@ -1084,7 +1088,7 @@ object InnertubeParser {
             val id = browse.s("browseId") ?: return@forEach
             val pageType = browse.o("browseEndpointContextSupportedConfigs")
                 .o("browseEndpointContextMusicConfig").s("pageType").orEmpty()
-            if ("ARTIST" !in pageType && "ALBUM" !in pageType) return@forEach
+            if ("ARTIST" !in pageType && "ALBUM" !in pageType && "PODCAST_SHOW" !in pageType) return@forEach
             val name = run.s("text").orEmpty()
             if ("ARTIST" in pageType) {
                 if (name.isNotBlank()) {
