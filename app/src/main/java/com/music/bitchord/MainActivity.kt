@@ -467,7 +467,7 @@ class MainActivity : AppCompatActivity() {
                 mutableStateOf(com.music.bitchord.data.CrashLogStore.consumeLastCrash(context))
             }
             if (lastCrash != null) {
-                AlertDialog(
+                androidx.compose.material3.AlertDialog(
                     onDismissRequest = { lastCrash = null },
                     title = { Text("Laporan Crash Terakhir") },
                     text = {
