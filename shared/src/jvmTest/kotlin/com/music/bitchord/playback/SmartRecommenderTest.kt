@@ -1,0 +1,128 @@
+package com.music.bitchord.playback
+
+import com.music.bitchord.data.model.Song
+import com.music.bitchord.playback.smart.EnergySample
+import com.music.bitchord.playback.smart.TrackAnalysis
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class SmartRecommenderTest {
+
+    private fun song(id: String, title: String, artist: String, isVideo: Boolean = false) = Song(
+        videoId = id,
+        title = title,
+        artist = artist,
+        thumbnailUrl = null,
+        isVideo = isVideo,
+    )
+
+    @Test
+    fun `avoids early-skipped artists and boosts liked artists`() {
+        val seed = song("s0", "Anchor", "Artist A")
+        val candidates = listOf(
+            song("c1", "Bad Vibe", "Skipped Artist"),
+            song("c2", "Great Track", "Liked Artist"),
+            song("c3", "Neutral Track", "Other Artist"),
+        )
+        val signals = SmartRecommender.TasteSignals(
+            affinityArtists = mapOf("liked artist" to 3.0),
+            skippedArtists = mapOf("skipped artist" to 2),
+        )
+
+        val picked = SmartRecommender.rankAndSelect(
+            seedSong = seed,
+            existing = listOf(seed),
+            candidates = candidates,
+            limit = 3,
+            signals = signals,
+        )
+
+        assertEquals("c2", picked.first().videoId)
+        assertEquals("c1", picked.last().videoId)
+    }
+
+    @Test
+    fun `prefers BPM and energy continuity when analysis is present`() {
+        val seed = song("s0", "Midnight", "Artist A")
+        val candidates = listOf(
+            song("far", "Speed Metal", "Artist B"),
+            song("close", "Night Drive", "Artist C"),
+        )
+        val analyses = mapOf(
+            "s0" to TrackAnalysis(
+                status = TrackAnalysis.STATUS_READY,
+                trackId = "s0",
+                bpm = 120.0,
+                energyCurve = listOf(EnergySample(0.0, 0.7)),
+            ),
+            "far" to TrackAnalysis(
+                status = TrackAnalysis.STATUS_READY,
+                trackId = "far",
+                bpm = 175.0,
+                energyCurve = listOf(EnergySample(0.0, 0.1)),
+            ),
+            "close" to TrackAnalysis(
+                status = TrackAnalysis.STATUS_READY,
+                trackId = "close",
+                bpm = 122.0,
+                energyCurve = listOf(EnergySample(0.0, 0.72)),
+            ),
+        )
+
+        val picked = SmartRecommender.rankAndSelect(
+            seedSong = seed,
+            existing = listOf(seed),
+            candidates = candidates,
+            limit = 2,
+            signals = SmartRecommender.TasteSignals(),
+            analysisFor = { analyses[it] },
+        )
+
+        assertEquals("close", picked.first().videoId)
+    }
+
+    @Test
+    fun `filters noisy variants like karaoke and sped up`() {
+        val seed = song("s0", "Blinding Lights", "The Weeknd")
+        val candidates = listOf(
+            song("k1", "Blinding Lights (Karaoke)", "Cover Band"),
+            song("k2", "Blinding Lights Sped Up", "Nightcore"),
+            song("ok", "After Hours", "The Weeknd"),
+        )
+
+        val picked = SmartRecommender.rankAndSelect(
+            seedSong = seed,
+            existing = listOf(seed),
+            candidates = candidates,
+            limit = 5,
+            signals = SmartRecommender.TasteSignals(),
+        )
+
+        assertEquals(listOf("ok"), picked.map { it.videoId })
+        assertFalse(picked.any { it.videoId == "k1" || it.videoId == "k2" })
+    }
+
+    @Test
+    fun `prevents back-to-back same artist when alternatives exist`() {
+        val seed = song("s0", "Track 0", "Artist A")
+        val candidates = listOf(
+            song("a1", "Track 1", "Artist A"),
+            song("a2", "Track 2", "Artist A"),
+            song("b1", "Track 3", "Artist B"),
+            song("c1", "Track 4", "Artist C"),
+        )
+
+        val picked = SmartRecommender.rankAndSelect(
+            seedSong = seed,
+            existing = listOf(seed),
+            candidates = candidates,
+            limit = 3,
+            signals = SmartRecommender.TasteSignals(),
+        )
+
+        // First pick shouldn't be Artist A because seed is Artist A.
+        assertTrue(picked.first().artist != "Artist A")
+    }
+}

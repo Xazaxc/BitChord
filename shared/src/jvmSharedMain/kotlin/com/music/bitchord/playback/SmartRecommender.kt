@@ -1,0 +1,271 @@
+package com.music.bitchord.playback
+
+import com.music.bitchord.data.model.Song
+import com.music.bitchord.playback.smart.TrackAnalysis
+import com.music.bitchord.playback.smart.alignTempoOctave
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Spotify-style multi-signal recommendation ranker for AutoPlay / Up Next queues.
+ *
+ * Combines:
+ * 1. **Session taste profile**: boosts artists/tracks the user liked or listened through,
+ *    and penalizes artists the user quickly skipped (< 30s or < 25% of track).
+ * 2. **Acoustic & harmonic continuity**: when [TrackAnalysis] is available, prefers smooth
+ *    BPM transitions (including half/double-time octave alignment), gradual energy flow,
+ *    and compatible musical keys.
+ * 3. **Diversity & artist cooldown**: prevents back-to-back repeats of the same artist and
+ *    applies exponential decay so one artist never monopolizes the queue.
+ * 4. **Version hygiene**: filters duplicate recordings and noisy uploads (karaoke, sped-up,
+ *    slowed+reverb, live covers) unless the seed track itself is one.
+ */
+object SmartRecommender {
+
+    data class TasteSignals(
+        /** Artists the user completed or liked in this session (artist key -> weight). */
+        val affinityArtists: Map<String, Double> = emptyMap(),
+        /** Artists the user quickly skipped in this session (artist key -> skip count). */
+        val skippedArtists: Map<String, Int> = emptyMap(),
+        /** Video IDs explicitly liked or saved by the user. */
+        val likedVideoIds: Set<String> = emptySet(),
+        /** Video IDs explicitly skipped early by the user. */
+        val skippedVideoIds: Set<String> = emptySet(),
+    )
+
+    private val sessionSignalsLock = Any()
+    private val artistAffinity = mutableMapOf<String, Double>()
+    private val artistSkips = mutableMapOf<String, Int>()
+    private val likedIds = mutableSetOf<String>()
+    private val skippedIds = mutableSetOf<String>()
+    private val recentSeeds = ArrayDeque<Song>(MAX_RECENT_SEEDS)
+
+    private const val MAX_RECENT_SEEDS = 8
+
+    /** Records that the listener completed or liked [song], strengthening its taste signal. */
+    fun recordPositivePlay(song: Song, weight: Double = 1.0) = synchronized(sessionSignalsLock) {
+        likedIds += song.videoId
+        for (artist in QueueBuilder.artistSet(song.artist)) {
+            artistAffinity[artist] = min(5.0, (artistAffinity[artist] ?: 0.0) + weight)
+        }
+        if (recentSeeds.none { it.videoId == song.videoId }) {
+            if (recentSeeds.size >= MAX_RECENT_SEEDS) recentSeeds.removeFirst()
+            recentSeeds.addLast(song)
+        }
+    }
+
+    /** Records an early skip on [song], reducing similar recommendations this session. */
+    fun recordEarlySkip(song: Song) = synchronized(sessionSignalsLock) {
+        skippedIds += song.videoId
+        for (artist in QueueBuilder.artistSet(song.artist)) {
+            artistSkips[artist] = min(5, (artistSkips[artist] ?: 0) + 1)
+            artistAffinity[artist] = max(0.0, (artistAffinity[artist] ?: 0.0) - 0.75)
+        }
+    }
+
+    fun snapshotSignals(): TasteSignals = synchronized(sessionSignalsLock) {
+        TasteSignals(
+            affinityArtists = artistAffinity.toMap(),
+            skippedArtists = artistSkips.toMap(),
+            likedVideoIds = likedIds.toSet(),
+            skippedVideoIds = skippedIds.toSet(),
+        )
+    }
+
+    fun secondarySeeds(excludingVideoId: String, maxCount: Int = 2): List<Song> = synchronized(sessionSignalsLock) {
+        recentSeeds.asReversed()
+            .filter { it.videoId != excludingVideoId && it.videoId !in skippedIds }
+            .take(maxCount)
+    }
+
+    fun clearSessionSignals() = synchronized(sessionSignalsLock) {
+        artistAffinity.clear()
+        artistSkips.clear()
+        likedIds.clear()
+        skippedIds.clear()
+        recentSeeds.clear()
+    }
+
+    /**
+     * Ranks and selects up to [limit] tracks from [candidates] to play after [seedSong]
+     * given [existing] queue items.
+     */
+    fun rankAndSelect(
+        seedSong: Song,
+        existing: List<Song>,
+        candidates: List<Song>,
+        limit: Int,
+        preferVideos: Boolean = false,
+        signals: TasteSignals = snapshotSignals(),
+        analysisFor: (String) -> TrackAnalysis? = { null },
+    ): List<Song> {
+        if (limit <= 0 || candidates.isEmpty()) return emptyList()
+
+        val taken = existing.toMutableList()
+        val seedArtists = QueueBuilder.artistSet(seedSong.artist)
+        val seedAnalysis = analysisFor(seedSong.videoId)?.takeIf { it.isUsable }
+        val seedIsVariant = VARIANT_NOISE.containsMatchIn(seedSong.title)
+
+        // Filter out already queued/skipped recordings and unwanted variants.
+        val eligible = candidates
+            .asSequence()
+            .filter { candidate ->
+                candidate.videoId !in signals.skippedVideoIds &&
+                    taken.none { QueueBuilder.isSameRecording(it, candidate) } &&
+                    (seedIsVariant || !VARIANT_NOISE.containsMatchIn(candidate.title))
+            }
+            .distinctBy { QueueBuilder.normalisedTitle(it.title) + "|" + QueueBuilder.artistSet(it.artist).sorted().joinToString(",") }
+            .toList()
+
+        val videoFiltered = if (preferVideos) {
+            val vids = eligible.filter { it.isVideo }
+            if (vids.size >= QueueBuilder.MIN_VIDEO_STATION) vids else eligible
+        } else {
+            eligible.filterNot { it.isVideo }.ifEmpty { eligible }
+        }
+
+        // Score every candidate against the seed, session taste, and acoustic profile.
+        val scored = videoFiltered.mapIndexed { index, candidate ->
+            val score = scoreCandidate(
+                candidate = candidate,
+                sourceRankIndex = index,
+                totalCandidates = videoFiltered.size,
+                seedArtists = seedArtists,
+                seedAnalysis = seedAnalysis,
+                candidateAnalysis = analysisFor(candidate.videoId)?.takeIf { it.isUsable },
+                signals = signals,
+            )
+            candidate to score
+        }.sortedByDescending { it.second }
+
+        // Greedy diversity-aware selection: enforce artist cooldown & per-artist caps.
+        val out = mutableListOf<Song>()
+        val perArtist = mutableMapOf<String, Int>()
+        var lastSelectedArtists = seedArtists
+        val remaining = scored.toMutableList()
+
+        while (out.size < limit && remaining.isNotEmpty()) {
+            var bestIdx = -1
+            var bestAdjustedScore = Double.NEGATIVE_INFINITY
+
+            for (i in remaining.indices) {
+                val (candidate, baseScore) = remaining[i]
+                val artists = QueueBuilder.artistSet(candidate.artist)
+                val primaryKey = artists.minOrNull()
+
+                if (primaryKey != null) {
+                    val cap = if (artists.any { it in seedArtists }) {
+                        QueueBuilder.SEED_ARTIST_LIMIT
+                    } else {
+                        QueueBuilder.PER_ARTIST_LIMIT
+                    }
+                    if ((perArtist[primaryKey] ?: 0) >= cap) continue
+                }
+
+                // Cooldown penalty for back-to-back same artist to keep the mix fresh.
+                val backToBackPenalty = if (artists.any { it in lastSelectedArtists }) -1.8 else 0.0
+                val repeatCount = primaryKey?.let { perArtist[it] ?: 0 } ?: 0
+                val repetitionPenalty = repeatCount * -0.9
+
+                val adjusted = baseScore + backToBackPenalty + repetitionPenalty
+                if (adjusted > bestAdjustedScore) {
+                    bestAdjustedScore = adjusted
+                    bestIdx = i
+                }
+            }
+
+            if (bestIdx < 0) break
+            val chosen = remaining.removeAt(bestIdx).first
+            out += chosen
+            val chosenArtists = QueueBuilder.artistSet(chosen.artist)
+            chosenArtists.minOrNull()?.let { key -> perArtist[key] = (perArtist[key] ?: 0) + 1 }
+            lastSelectedArtists = chosenArtists
+        }
+
+        return out
+    }
+
+    internal fun scoreCandidate(
+        candidate: Song,
+        sourceRankIndex: Int,
+        totalCandidates: Int,
+        seedArtists: Set<String>,
+        seedAnalysis: TrackAnalysis?,
+        candidateAnalysis: TrackAnalysis?,
+        signals: TasteSignals,
+    ): Double {
+        // Base relevance from YouTube Music's own radio ordering (1.0 -> 0.2).
+        val rankRelevance = if (totalCandidates > 1) {
+            1.0 - (sourceRankIndex.toDouble() / totalCandidates.toDouble()) * 0.8
+        } else {
+            1.0
+        }
+        var score = rankRelevance * 2.0
+
+        val candidateArtists = QueueBuilder.artistSet(candidate.artist)
+
+        // Taste profile signals (likes, completed plays, early skips).
+        if (candidate.videoId in signals.likedVideoIds) {
+            score += 0.8
+        }
+        for (artist in candidateArtists) {
+            val affinity = signals.affinityArtists[artist] ?: 0.0
+            score += min(1.5, affinity * 0.45)
+
+            val skips = signals.skippedArtists[artist] ?: 0
+            if (skips > 0) {
+                score -= skips * 1.35
+            }
+        }
+
+        // Mild seed-artist familiarity boost (capped later by diversity cooldown).
+        if (candidateArtists.any { it in seedArtists }) {
+            score += 0.35
+        }
+
+        // Acoustic & harmonic continuity when offline/cached analysis is available.
+        if (seedAnalysis != null && candidateAnalysis != null) {
+            if (seedAnalysis.bpm > 0 && candidateAnalysis.bpm > 0) {
+                val alignedBpm = alignTempoOctave(seedAnalysis.bpm, candidateAnalysis.bpm)
+                val bpmDiffRatio = abs(alignedBpm - seedAnalysis.bpm) / seedAnalysis.bpm
+                // Smooth Gaussian-like decay: 0% diff -> +1.4, 15% diff -> +0.5, >30% -> 0.
+                score += 1.4 * exp(-(bpmDiffRatio * bpmDiffRatio) / (2.0 * 0.12 * 0.12))
+            }
+
+            if (seedAnalysis.key.isNotBlank() && candidateAnalysis.key.isNotBlank()) {
+                if (seedAnalysis.key.equals(candidateAnalysis.key, ignoreCase = true)) {
+                    score += 0.65
+                }
+            }
+
+            val seedEnergy = meanEnergy(seedAnalysis)
+            val candEnergy = meanEnergy(candidateAnalysis)
+            if (seedEnergy != null && candEnergy != null) {
+                val energyDiff = abs(seedEnergy - candEnergy)
+                score += max(0.0, 0.75 - energyDiff * 1.5)
+            }
+        }
+
+        return score
+    }
+
+    private fun meanEnergy(analysis: TrackAnalysis): Double? {
+        if (analysis.energyCurve.isEmpty()) return null
+        var sum = 0.0
+        var count = 0
+        for (sample in analysis.energyCurve) {
+            if (sample.energy.isFinite()) {
+                sum += sample.energy
+                count++
+            }
+        }
+        return if (count > 0) sum / count else null
+    }
+
+    private val VARIANT_NOISE = Regex(
+        """\b(?:karaoke|instrumental|sped\s*up|nightcore|slowed|reverb|8d\s*audio|bass\s*boosted|ringtone|cover\s+by)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+}
