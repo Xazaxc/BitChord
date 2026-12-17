@@ -118,18 +118,18 @@ object AutomixModels {
      * whenever Automix is (or becomes) on without them, starts fetching them.
      */
     fun install(context: Context) {
-        val appContext = context.applicationContext
         synchronized(lock) {
             if (filesDir != null) return
+            val appContext = runCatching { context.applicationContext }.getOrNull() ?: return
             filesDir = appContext.filesDir
-        }
-        scope.launch {
-            unpackBundledModels(appContext)
-            settle()
-            AppSettings.smartFadeEnabled.collect { on ->
-                // Switching Automix on is the user asking for it now, so a
-                // recent failure does not hold this attempt back.
-                if (on && !wanted().all(::isPresent)) request(AUTOMIX, force = true)
+            scope.launch {
+                unpackBundledModels(appContext)
+                settle()
+                AppSettings.smartFadeEnabled.collect { on ->
+                    // Switching Automix on is the user asking for it now, so a
+                    // recent failure does not hold this attempt back.
+                    if (on && !wanted().all(::isPresent)) request(AUTOMIX, force = true)
+                }
             }
         }
     }

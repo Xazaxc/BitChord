@@ -461,39 +461,42 @@ class MainActivity : AppCompatActivity() {
         JamInviteLink.consume(intent)
         // Likewise for a link tapped or shared from another app — see [MusicLink].
         MusicLink.consume(intent)
+        val pendingCrash = com.music.bitchord.data.CrashLogStore.consumeLastCrash(this)
         setContent {
             val context = LocalContext.current
-            var lastCrash by remember {
-                mutableStateOf(com.music.bitchord.data.CrashLogStore.consumeLastCrash(context))
-            }
+            var lastCrash by remember { mutableStateOf(pendingCrash) }
             if (lastCrash != null) {
-                androidx.compose.material3.AlertDialog(
-                    onDismissRequest = { lastCrash = null },
-                    title = { Text("Laporan Crash Terakhir") },
-                    text = {
-                        Text(
-                            text = lastCrash!!.take(900),
-                            maxLines = 14,
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                val cm = context.getSystemService(android.content.ClipboardManager::class.java)
-                                cm?.setPrimaryClip(android.content.ClipData.newPlainText("BitChord Crash", lastCrash))
-                                Toast.makeText(context, "Log crash disalin", Toast.LENGTH_SHORT).show()
-                                lastCrash = null
+                BitChordTheme {
+                    androidx.compose.material3.Surface(modifier = Modifier.fillMaxSize()) {
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = {},
+                            title = { Text("Laporan Crash Terakhir") },
+                            text = {
+                                Text(
+                                    text = lastCrash!!.take(1200),
+                                    maxLines = 18,
+                                )
                             },
-                        ) {
-                            Text("Salin Log")
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { lastCrash = null }) {
-                            Text("Tutup")
-                        }
-                    },
-                )
+                            confirmButton = {
+                                TextButton(
+                                    onClick = {
+                                        val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("BitChord Crash", lastCrash))
+                                        Toast.makeText(context, "Log crash disalin", Toast.LENGTH_SHORT).show()
+                                    },
+                                ) {
+                                    Text("Salin Log")
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { lastCrash = null }) {
+                                    Text("Lanjutkan")
+                                }
+                            },
+                        )
+                    }
+                }
+                return@setContent
             }
             val theme by AppSettings.themeMode.collectAsStateWithLifecycle()
             val appFont by AppSettings.appFont.collectAsStateWithLifecycle()

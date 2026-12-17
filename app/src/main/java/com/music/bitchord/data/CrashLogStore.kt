@@ -18,10 +18,18 @@ object CrashLogStore {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             runCatching {
+                var root: Throwable = throwable
+                while (root.cause != null && root.cause !== root) {
+                    root = root.cause!!
+                }
                 val sw = StringWriter()
                 PrintWriter(sw).use { pw ->
-                    pw.println("Thread: ${thread.name}")
-                    throwable.printStackTrace(pw)
+                    pw.println("ROOT CAUSE (${thread.name}):")
+                    root.printStackTrace(pw)
+                    if (root !== throwable) {
+                        pw.println("\n--- OUTER EXCEPTION ---")
+                        throwable.printStackTrace(pw)
+                    }
                 }
                 val text = sw.toString()
                 File(appContext.filesDir, FILE_NAME).writeText(text)
