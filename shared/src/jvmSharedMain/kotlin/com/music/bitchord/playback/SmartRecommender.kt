@@ -298,8 +298,8 @@ object SmartRecommender {
             "f" -> 11
             else -> return null
         }
-        // Shift minor keys by +3 on the circle of fifths so relative major/minor share the same index.
-        val camelot = if (isMinor) (fifthsIndex + 3) % 12 else fifthsIndex
+        // Shift minor keys by -3 (+9 mod 12) on the circle of fifths so relative major/minor share the same index (e.g. Am -> C).
+        val camelot = if (isMinor) (fifthsIndex + 9) % 12 else fifthsIndex
         return camelot to isMinor
     }
 
