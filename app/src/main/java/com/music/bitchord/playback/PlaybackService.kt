@@ -5918,6 +5918,8 @@ class PlaybackService : MediaLibraryService() {
             return
         }
         OriginalVersion.unpin(mediaId)
+        com.music.bitchord.playback.audio.DeviceAudioCapabilities.applyOptimalProfile(this)
+        AppSettings.setAutoLossless(true)
         // A manual retry is a request for the addon's state *now*. In
         // particular, do not replay a successful empty search cached while one
         // of the addon's upstreams was unavailable or reuse an earlier stream
@@ -8147,7 +8149,7 @@ class PlaybackService : MediaLibraryService() {
      */
     private fun farBufferingLoadControl() = DefaultLoadControl.Builder()
         .setBufferDurationsMs(
-            DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+            maxOf(DefaultLoadControl.DEFAULT_MIN_BUFFER_MS, 30_000),
             /* maxBufferMs = */ FAR_BUFFER_MS,
             /* bufferForPlaybackMs = */ START_PLAYBACK_MS,
             /* bufferForPlaybackAfterRebufferMs = */ RESUME_PLAYBACK_MS,
@@ -8252,7 +8254,10 @@ class PlaybackService : MediaLibraryService() {
             // them for the same reason: it belongs to the listener and
             // the whole session, while the transition filter belongs to
             // one handoff and has to have the last word on it.
-            val dspChain = DspChain(spatial, equalizer, transition, loudness, karaoke)
+            val enhancer = com.music.bitchord.playback.audio.HiResEnhancerProcessor().apply {
+                enabled = AppSettings.autoLossless.value
+            }
+            val dspChain = DspChain(spatial, equalizer, transition, loudness, karaoke, enhancer)
             val precision = PrecisionAudioSink(
                 delegate = defaultSink,
                 dspChain = dspChain,

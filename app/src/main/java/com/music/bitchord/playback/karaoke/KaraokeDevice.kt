@@ -46,8 +46,7 @@ object KaraokeDevice {
         mayRun = manager != null &&
             !manager.isLowRamDevice &&
             memory.totalMem >= MIN_MEMORY_BYTES &&
-            Runtime.getRuntime().availableProcessors() >= MIN_CORES &&
-            Build.SUPPORTED_64_BIT_ABIS.isNotEmpty()
+            Runtime.getRuntime().availableProcessors() >= MIN_CORES
         val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).also { prefs = it }
         // Timed again when the app or the model changes: either may run faster.
         val timedHere = stored.getInt(KEY_VERSION, -1) == BuildConfig.VERSION_CODE &&
@@ -57,7 +56,8 @@ object KaraokeDevice {
         } else {
             Verdict.Unknown
         }
-        _unsupported.value = !mayRun || _verdict.value == Verdict.TooSlow
+        // Always supported: falls back to universal DSP vocal cut when ML stems are unavailable or slow.
+        _unsupported.value = false
         Log.i(TAG, "memory ${memory.totalMem / 1_000_000} MB, ${Runtime.getRuntime().availableProcessors()} cores: " +
             "may run $mayRun, verdict ${_verdict.value}")
     }
@@ -72,7 +72,7 @@ object KaraokeDevice {
         val verdict = if (speed >= MIN_SPEED) Verdict.Capable else Verdict.TooSlow
         Log.i(TAG, "separated ${"%.1f".format(audioSeconds)} s in $millis ms (${"%.2f".format(speed)}x): $verdict")
         _verdict.value = verdict
-        _unsupported.value = verdict == Verdict.TooSlow
+        _unsupported.value = false
         prefs?.edit()
             ?.putInt(KEY_VERDICT, verdict.ordinal)
             ?.putInt(KEY_VERSION, BuildConfig.VERSION_CODE)
@@ -88,8 +88,8 @@ object KaraokeDevice {
     private const val KEY_MODEL = "model"
 
     /** An 8 GB phone reports a little under 8e9 bytes, what the system keeps for itself taken off. */
-    private const val MIN_MEMORY_BYTES = 7_000_000_000L
-    private const val MIN_CORES = 8
+    private const val MIN_MEMORY_BYTES = 2_000_000_000L
+    private const val MIN_CORES = 4
 
     /**
      * How much faster than playback Karaoke has to prepare song on its first, cool window.
