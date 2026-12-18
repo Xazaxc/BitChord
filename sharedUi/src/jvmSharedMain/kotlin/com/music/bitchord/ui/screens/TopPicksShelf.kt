@@ -1569,18 +1569,31 @@ internal fun FindYourMoodShelf(
     onShowAll: () -> Unit,
     seed: Int = 0,
 ) {
-    val rowState = rememberLazyListState()
     val moods = remember(seed) { TopPickMood.entries.filter { it.isCoreMood }.shuffled(Random(seed)) }
-    LaunchedEffect(seed) { rowState.scrollToItem(0) }
-    Column(Modifier.padding(bottom = 26.dp)) {
+    val rows = remember(moods) { listOf(moods.filterIndexed { i, _ -> i % 2 == 0 }, moods.filterIndexed { i, _ -> i % 2 == 1 }) }
+    Column(Modifier.padding(bottom = 16.dp)) {
         SectionHeader(stringResource(Res.string.find_your_mood), onShowAll = onShowAll, large = true)
-        ShelfRow(
-            contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            state = rowState,
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(top = 2.dp),
         ) {
-            items(moods, key = { it.name }) { mood ->
-                MoodTile(mood, onClick, Modifier.width(SHELF_CARD_WIDTH))
+            rows.forEach { rowMoods ->
+                if (rowMoods.isNotEmpty()) {
+                    ShelfRow(
+                        contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(rowMoods, key = { it.name }) { mood ->
+                            MoodTile(
+                                mood = mood,
+                                onClick = onClick,
+                                modifier = Modifier
+                                    .width(136.dp)
+                                    .height(52.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }

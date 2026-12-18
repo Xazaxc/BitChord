@@ -349,7 +349,7 @@ private fun HomeChipRow(
 ) {
     val haptics = LocalHapticFeedback.current
     LazyRow(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
         contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
         horizontalArrangement = Arrangement.spacedBy(CHIP_SPACING),
     ) {
@@ -378,7 +378,7 @@ private fun HomeChipItem(title: String, selected: Boolean, onClick: () -> Unit) 
             .clip(ChipShape)
             .background(fill)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

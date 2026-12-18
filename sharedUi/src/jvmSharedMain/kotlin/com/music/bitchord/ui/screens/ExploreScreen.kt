@@ -263,24 +263,20 @@ private fun fallbackMoodColor(title: String): Color = when ((title.hashCode() an
 }
 
 /** Gap between mood cards, in both directions. */
-private val MOOD_SPACING = 12.dp
+private val MOOD_SPACING = 10.dp
 
-private val MOOD_CARD_SHAPE = RoundedCornerShape(18.dp)
+private val MOOD_CARD_SHAPE = RoundedCornerShape(14.dp)
 
-/** Width over height; a two-column phone row lands at about 100dp tall. */
-const val MOOD_CARD_ASPECT = 1.72f
+/** Compact wide aspect so Explore shows more categories with half the vertical scroll. */
+const val MOOD_CARD_ASPECT = 2.25f
 
 /** How much of the card the solid stripe covers before the artwork starts. */
-private const val MOOD_STRIPE_FRACTION = .28f
+private const val MOOD_STRIPE_FRACTION = .24f
 
 /**
  * The narrowest a mood card is let get before the row drops a column.
- *
- * Pitched so every phone still gets its two (the widest, 448dp, has room for
- * 1.8 of these), while a tablet or a window lays out as many as fit rather
- * than two cards each half a screen wide.
  */
-private val MOOD_MIN_CARD_WIDTH = 220.dp
+private val MOOD_MIN_CARD_WIDTH = 155.dp
 
 private const val MOOD_MAX_COLUMNS = 6
 

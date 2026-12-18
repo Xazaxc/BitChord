@@ -134,11 +134,6 @@ fun MixesScreen(
                     if (sections == null || sections.isEmpty) {
                         item(key = "empty") { MessageState(stringResource(Res.string.mixes_none)) }
                     } else {
-                        if (sections.stations.isNotEmpty()) {
-                            item(key = "stations") {
-                                StationGrid(sections.stations, onItemClick, onItemLongPress)
-                            }
-                        }
                         if (sections.smart.isNotEmpty()) {
                             item(key = "smart") {
                                 FeatureCarousel(
@@ -147,6 +142,11 @@ fun MixesScreen(
                                     onItemClick = onItemClick,
                                     onItemLongPress = onItemLongPress,
                                 )
+                            }
+                        }
+                        if (sections.stations.isNotEmpty()) {
+                            item(key = "stations") {
+                                StationGrid(sections.stations, onItemClick, onItemLongPress)
                             }
                         }
                         if (sections.yours.isNotEmpty()) {
@@ -191,7 +191,7 @@ private fun StationGrid(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = PAGE_GUTTER)
-            .padding(bottom = 26.dp),
+            .padding(bottom = 18.dp),
     ) {
         val columns = if (maxWidth >= WIDE_GRID_WIDTH) 6 else 3
         Column(verticalArrangement = Arrangement.spacedBy(TILE_SPACING)) {
@@ -306,7 +306,7 @@ private fun FeatureCarousel(
     onItemClick: (ShelfItem) -> Unit,
     onItemLongPress: ((ShelfItem) -> Unit)?,
 ) {
-    Column(Modifier.padding(bottom = 26.dp)) {
+    Column(Modifier.padding(bottom = 18.dp)) {
         SectionHeader(title)
         ShelfRow(
             contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
