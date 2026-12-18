@@ -48,6 +48,7 @@ import com.music.bitchord.data.model.KeyedMix
 import com.music.bitchord.data.model.ShelfItem
 import com.music.bitchord.data.model.UiState
 import com.music.bitchord.data.model.artworkAt
+import com.music.bitchord.playback.SmartRecommender
 import com.music.bitchord.sharedui.resources.Res
 import com.music.bitchord.sharedui.resources.ic_logo
 import com.music.bitchord.sharedui.resources.mixes_none
@@ -95,7 +96,11 @@ fun MixesScreen(
     /** Holding a card: the playlist menu, as on Home. */
     onItemLongPress: ((ShelfItem) -> Unit)? = null,
 ) {
-    val sections = remember(state) { (state as? UiState.Success)?.data?.let(::groupMixes) }
+    val sections = remember(state) {
+        (state as? UiState.Success)?.data
+            ?.let { SmartRecommender.rankMixes(it) }
+            ?.let(::groupMixes)
+    }
     var selectedRadioTab by remember { mutableStateOf("Semua") }
     val filterTabs = remember(sections) {
         if (sections == null || sections.isEmpty) {

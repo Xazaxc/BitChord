@@ -18,7 +18,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -69,6 +73,12 @@ fun ExploreScreen(
     /** The big "Explore" heading; the desktop's pages carry none. */
     showTitle: Boolean = true,
 ) {
+    var selectedSection by remember { mutableStateOf("Semua") }
+    val sectionTabs = remember(state) {
+        val sections = (state as? UiState.Success)?.data.orEmpty()
+        if (sections.isEmpty()) emptyList()
+        else listOf("Semua") + sections.map { it.title }.filter { it.isNotBlank() }.distinct()
+    }
     PullToRefresh(
         refreshing = refreshing,
         onRefresh = onRefresh,
@@ -105,9 +115,40 @@ fun ExploreScreen(
                         MessageState(state.message, actionLabel = stringResource(Res.string.retry), onAction = onRetry)
                     }
                     is UiState.Success -> {
-                        // Moods and genres read as one grid; the server's
-                        // grouping only decides the order.
-                        val rows = state.data.flatMap(MoodGenreSection::items)
+                        if (sectionTabs.size > 1) {
+                            item(key = "explore-tabs") {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                                ) {
+                                    items(sectionTabs, key = { it }) { tab ->
+                                        val active = selectedSection == tab
+                                        val ink = MaterialTheme.colorScheme.onSurface
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(18.dp))
+                                                .background(if (active) ink else ink.copy(alpha = 0.08f))
+                                                .clickable { selectedSection = tab }
+                                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                                        ) {
+                                            Text(
+                                                text = tab,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = if (active) MaterialTheme.colorScheme.surface else ink,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        val activeSections = if (selectedSection == "Semua") {
+                            state.data
+                        } else {
+                            state.data.filter { it.title == selectedSection }
+                        }
+                        val rows = activeSections.flatMap(MoodGenreSection::items)
                             .distinctBy { it.browseId to it.params }
                             .chunked(columns)
                         items(rows, key = { row -> row.first().let { "${it.browseId}|${it.params}" } }) { row ->

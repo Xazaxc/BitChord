@@ -123,6 +123,8 @@ fun YtMusicLoginScreen(
     }
     var verifyingGoogle by remember { mutableStateOf(false) }
     var firebaseError by remember { mutableStateOf<String?>(null) }
+    var autoCapturedOnce by remember { mutableStateOf(false) }
+    var silentYtmSync by remember { mutableStateOf(false) }
 
     val currentOnCaptured by rememberUpdatedState(onCaptured)
     val currentOnUnavailable by rememberUpdatedState(onCaptureUnavailable)
@@ -135,6 +137,10 @@ fun YtMusicLoginScreen(
         if (restored != null) {
             firebaseAccount = restored
             authStore.setFirebaseGoogleAccount(restored.uid, restored.email, restored.displayName)
+            val existingCookies = CookieManager.getInstance().getCookie(MUSIC_ORIGIN)
+            if (existingCookies != null && AuthStore.hasApiSid(existingCookies)) {
+                silentYtmSync = true
+            }
         }
     }
 
@@ -275,8 +281,11 @@ fun YtMusicLoginScreen(
                         ),
                     )
                     BasicText(
-                        text = firebaseAccount?.email
-                            ?: "Gunakan akun Google langsung lewat Firebase tanpa perlu dialihkan ke browser.",
+                        text = if (firebaseAccount != null) {
+                            "${firebaseAccount?.email} terverifikasi via Firebase. Hubungkan sinkronisasi YouTube Music agar riwayat & library tersinkron 2 arah."
+                        } else {
+                            "Verifikasi akun Google langsung via Firebase tanpa dialihkan ke browser."
+                        },
                         style = TextStyle(
                             color = BannerSubtitleColor,
                             fontSize = 14.sp,
@@ -308,7 +317,10 @@ fun YtMusicLoginScreen(
                                                         result.account.email,
                                                         result.account.displayName,
                                                     )
-                                                    currentOnPageReady(true)
+                                                    val existingCookies = CookieManager.getInstance().getCookie(MUSIC_ORIGIN)
+                                                    if (existingCookies != null && AuthStore.hasApiSid(existingCookies)) {
+                                                        silentYtmSync = true
+                                                    }
                                                 }
                                                 FirebaseGoogleSignInResult.Cancelled -> Unit
                                                 is FirebaseGoogleSignInResult.Error -> {
@@ -353,7 +365,11 @@ fun YtMusicLoginScreen(
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                     ) {
                         BasicText(
-                            text = "Hubungkan YouTube Music (WebView Opsional)",
+                            text = if (firebaseAccount != null) {
+                                "Sinkronkan YouTube Music (In-App)"
+                            } else {
+                                "Hubungkan YouTube Music (In-App)"
+                            },
                             style = TextStyle(
                                 color = BannerTitleColor,
                                 fontSize = 13.sp,
@@ -362,6 +378,33 @@ fun YtMusicLoginScreen(
                         )
                     }
                 }
+            }
+            if (silentYtmSync) {
+                AndroidView(
+                    modifier = Modifier.width(1.dp).height(1.dp),
+                    factory = { viewContext ->
+                        WebView(viewContext).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            webChromeClient = QuietWebChromeClient()
+                            webViewClient = object : WebViewClient() {
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    val cookies = CookieManager.getInstance().getCookie(MUSIC_ORIGIN)
+                                    if (!autoCapturedOnce && view != null && url?.startsWith(MUSIC_ORIGIN) == true &&
+                                        cookies != null && AuthStore.hasApiSid(cookies)
+                                    ) {
+                                        autoCapturedOnce = true
+                                        captureFrom(view, currentOnCaptured) {
+                                            silentYtmSync = false
+                                            autoCapturedOnce = false
+                                        }
+                                    }
+                                }
+                            }
+                            loadUrl("$MUSIC_ORIGIN/")
+                        }
+                    },
+                )
             }
         } else {
         AndroidView(
@@ -391,6 +434,15 @@ fun YtMusicLoginScreen(
                             val atMusic = url?.startsWith(MUSIC_ORIGIN) == true
                             onMusicOrigin = atMusic
                             currentOnPageReady(atMusic)
+                            val cookies = CookieManager.getInstance().getCookie(MUSIC_ORIGIN)
+                            if (mode == WebSessionMode.SIGN_IN && !autoCapturedOnce && view != null &&
+                                atMusic && cookies != null && AuthStore.hasApiSid(cookies)
+                            ) {
+                                autoCapturedOnce = true
+                                captureFrom(view, currentOnCaptured) {
+                                    autoCapturedOnce = false
+                                }
+                            }
                         }
                     }
 

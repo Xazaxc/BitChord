@@ -89,6 +89,7 @@ import com.music.bitchord.data.model.ShelfLayout
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.TopPick
 import com.music.bitchord.data.model.TopPickMood
+import com.music.bitchord.playback.SmartRecommender
 import com.music.bitchord.data.model.UiState
 import java.util.Locale
 import com.music.bitchord.data.model.artworkAt
@@ -198,6 +199,10 @@ fun HomeScreen(
     // refresh, held still while the page is scrolled or left and come back to.
     var moodSeed by rememberSaveable { mutableIntStateOf(Random.nextInt()) }
     var showAllHomeShelves by rememberSaveable { mutableStateOf(false) }
+    val rankedShelves = remember(state, chipFeed) {
+        val raw = (state as? UiState.Success)?.data ?: emptyList()
+        if (chipFeed) raw else SmartRecommender.rankHomeShelves(raw)
+    }
     LaunchedEffect(refreshing) { if (refreshing) moodSeed = Random.nextInt() }
     // Top Picks' pictures and motion wait for the feed — see LocalArtworkImages.
     val feedReady = state !is UiState.Loading
@@ -288,10 +293,10 @@ fun HomeScreen(
                     if (chipFeed && state.data.isEmpty()) {
                         item { MessageState(stringResource(Res.string.home_chip_empty)) }
                     }
-                    val visibleShelves = if (chipFeed || showAllHomeShelves || state.data.size <= 6) {
-                        state.data
+                    val visibleShelves = if (chipFeed || showAllHomeShelves || rankedShelves.size <= 5) {
+                        rankedShelves
                     } else {
-                        state.data.take(6)
+                        rankedShelves.take(5)
                     }
                     homeRows(
                         shelves = visibleShelves,
@@ -311,7 +316,7 @@ fun HomeScreen(
                         // A chip's feed is YouTube's page, not the listener's Home.
                         speedDialGrid = speedDialOn && !chipFeed,
                     )
-                    if (!chipFeed && !showAllHomeShelves && state.data.size > 6) {
+                    if (!chipFeed && !showAllHomeShelves && rankedShelves.size > 5) {
                         item(key = "home-show-more") {
                             Box(
                                 modifier = Modifier
@@ -320,7 +325,7 @@ fun HomeScreen(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 HomeChipItem(
-                                    title = "Tampilkan semua (${state.data.size})",
+                                    title = "Tampilkan semua (${rankedShelves.size})",
                                     selected = false,
                                     onClick = { showAllHomeShelves = true },
                                 )

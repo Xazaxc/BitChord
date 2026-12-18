@@ -1,5 +1,8 @@
 package com.music.bitchord.playback
 
+import com.music.bitchord.data.model.HomeShelf
+import com.music.bitchord.data.model.KeyedMix
+import com.music.bitchord.data.model.ShelfItem
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.playback.smart.TrackAnalysis
 import com.music.bitchord.playback.smart.alignTempoOctave
@@ -334,13 +337,13 @@ object SmartRecommender {
         signals: TasteSignals,
         seedIsPodcast: Boolean = false,
     ): Double {
-        // Base relevance from YouTube Music's own radio ordering (1.0 -> 0.2).
+        // Small tie-breaker from source ordering (BitChord's own signals dominate).
         val rankRelevance = if (totalCandidates > 1) {
             1.0 - (sourceRankIndex.toDouble() / totalCandidates.toDouble()) * 0.8
         } else {
             1.0
         }
-        var score = rankRelevance * 2.0
+        var score = rankRelevance * 0.15
 
         // Filter out any artist explicitly blocked by the user (#28).
         if (isArtistBlocked(candidate.artist)) return -100.0
@@ -537,6 +540,97 @@ object SmartRecommender {
             }
         }
         return if (count > 0) sum / count else null
+    }
+
+    /**
+     * Independent BitChord Home ranking engine: filters blocked artists, re-ranks items
+     * inside each shelf using personal affinity + likes + skip penalties + circadian mood,
+     * and orders shelves by listener relevance rather than YouTube's server order.
+     */
+    fun rankHomeShelves(
+        shelves: List<HomeShelf>,
+        signals: TasteSignals = snapshotSignals(),
+    ): List<HomeShelf> {
+        if (shelves.isEmpty()) return shelves
+        val mood = detectTimeMood()
+        val scoredShelves = shelves.mapNotNull { shelf ->
+            val filteredItems = shelf.items.filterNot { item ->
+                isArtistBlocked(item.subtitle) || isArtistBlocked(item.title)
+            }
+            if (filteredItems.isEmpty()) return@mapNotNull null
+
+            val rankedItems = filteredItems.mapIndexed { idx, item ->
+                val itemScore = scoreShelfItem(item, idx, filteredItems.size, signals, mood)
+                item to itemScore
+            }.sortedByDescending { it.second }.map { it.first }
+
+            val shelfScore = scoreShelf(shelf.title, rankedItems, signals, mood)
+            shelf.copy(items = rankedItems) to shelfScore
+        }
+        return scoredShelves.sortedByDescending { it.second }.map { it.first }
+    }
+
+    /**
+     * Independent BitChord Radio mix ranker: filters blocked artists and orders mixes
+     * by personal taste affinity and circadian mood rather than YouTube's server order.
+     */
+    fun rankMixes(
+        mixes: List<KeyedMix>,
+        signals: TasteSignals = snapshotSignals(),
+    ): List<KeyedMix> {
+        if (mixes.isEmpty()) return mixes
+        val mood = detectTimeMood()
+        return mixes
+            .filterNot { isArtistBlocked(it.item.subtitle) || isArtistBlocked(it.item.title) }
+            .mapIndexed { idx, mix ->
+                val score = scoreShelfItem(mix.item, idx, mixes.size, signals, mood) +
+                    timeTitleBonus(mix.englishTitle, mood)
+                mix to score
+            }
+            .sortedByDescending { it.second }
+            .map { it.first }
+    }
+
+    private fun scoreShelf(
+        title: String,
+        items: List<ShelfItem>,
+        signals: TasteSignals,
+        mood: TimeMood,
+    ): Double {
+        if (items.isEmpty()) return -100.0
+        val topAvg = items.take(5).sumOf { scoreShelfItem(it, 0, items.size, signals, mood) } /
+            min(5, items.size).toDouble()
+        return topAvg + timeTitleBonus(title, mood)
+    }
+
+    private fun scoreShelfItem(
+        item: ShelfItem,
+        sourceIndex: Int,
+        total: Int,
+        signals: TasteSignals,
+        mood: TimeMood,
+    ): Double {
+        var score = if (total > 1) (1.0 - sourceIndex.toDouble() / total.toDouble()) * 0.15 else 0.15
+        if (item.videoId != null && item.videoId in signals.likedVideoIds) score += 1.4
+        if (item.videoId != null && item.videoId in signals.skippedVideoIds) score -= 2.5
+        val artists = QueueBuilder.artistSet(item.subtitle)
+        for (artist in artists) {
+            score += min(2.0, (signals.affinityArtists[artist] ?: 0.0) * 0.6)
+            val skips = signals.skippedArtists[artist] ?: 0
+            if (skips > 0) score -= skips * 1.5
+        }
+        score += timeTitleBonus("${item.title} ${item.subtitle}", mood)
+        return score
+    }
+
+    private fun timeTitleBonus(text: String, mood: TimeMood): Double {
+        val lower = text.lowercase()
+        return when (mood) {
+            TimeMood.MORNING_FRESH -> if ("morning" in lower || "energy" in lower || "feel good" in lower || "upbeat" in lower || "hits" in lower) 0.55 else 0.0
+            TimeMood.DAY_FOCUS -> if ("focus" in lower || "work" in lower || "study" in lower || "instrumental" in lower || "pop" in lower) 0.55 else 0.0
+            TimeMood.EVENING_CHILL -> if ("chill" in lower || "relax" in lower || "commute" in lower || "romance" in lower || "acoustic" in lower) 0.55 else 0.0
+            TimeMood.LATE_NIGHT -> if ("night" in lower || "sleep" in lower || "chill" in lower || "sad" in lower || "ambient" in lower || "lo-fi" in lower) 0.6 else 0.0
+        }
     }
 
     private val VARIANT_NOISE = Regex(

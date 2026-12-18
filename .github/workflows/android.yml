@@ -83,15 +83,15 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         mkdir -p release-apks
-        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit22-HP-universal.apk
-        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit22-HP-arm64.apk
-        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit22-TV-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit23-HP-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit23-HP-arm64.apk
+        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit23-TV-universal.apk
         for old in $(gh release view v1.11.1-custom --json assets -q '.assets[].name'); do
           case "$old" in
             *.apk) gh release delete-asset v1.11.1-custom "$old" --yes || true ;;
           esac
         done
         gh release edit v1.11.1-custom \
-          --title "BitChord v1.11.1 (Edit #22)" \
-          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Sign-In awal pure Firebase tanpa redirect browser, Home dibatasi 6 rak + chip pil bulat, Radio punya tab filter kategori ringkas, dan TopPicks menyaring artis terblokir. Untuk HP Android gunakan **BitChord-v1.11.1-Edit22-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit22-TV-universal.apk**."
+          --title "BitChord v1.11.1 (Edit #23)" \
+          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Sign-In Firebase otomatis menyinkronkan sesi YouTube Music jika cookie tersedia tanpa redirect browser, perbaikan overlap Find Your Mood dengan kartu horizontal ringkas, tab filter kategori di Explore, serta mesin rekomendasi independen BitChord (affinity, skip penalty, BPM/harmonik, waktu/mood, dan MMR diversity) menggantikan urutan bawaan YouTube di Home, Radio, dan AutoPlay. Untuk HP Android gunakan **BitChord-v1.11.1-Edit23-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit23-TV-universal.apk**."
         gh release upload v1.11.1-custom release-apks/*.apk --clobber

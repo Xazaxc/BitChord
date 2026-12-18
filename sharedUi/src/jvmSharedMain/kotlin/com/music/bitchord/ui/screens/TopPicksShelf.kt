@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -1584,12 +1585,10 @@ internal fun FindYourMoodShelf(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(rowMoods, key = { it.name }) { mood ->
-                            MoodTile(
+                            MoodCompactTile(
                                 mood = mood,
                                 onClick = onClick,
-                                modifier = Modifier
-                                    .width(136.dp)
-                                    .height(52.dp),
+                                modifier = Modifier.width(164.dp),
                             )
                         }
                     }
@@ -1624,6 +1623,44 @@ fun MoodGridPage(
                 MoodTile(mood, onClick, Modifier.fillMaxWidth())
             }
         }
+    }
+}
+
+/** Compact horizontal pill tile for [FindYourMoodShelf] so 2 rows never overlap. */
+@Composable
+private fun MoodCompactTile(
+    mood: TopPickMood,
+    onClick: (TopPickMood, String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val title = stringResource(mood.titleRes())
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .height(56.dp)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+            .thumbnailBorder(shape)
+            .clickable { onClick(mood, title) }
+            .padding(horizontal = 7.dp, vertical = 7.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .clip(RoundedCornerShape(10.dp)),
+        ) {
+            MoodArt(mood, mood.style(), Modifier.fillMaxSize(), square = true, still = true)
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
