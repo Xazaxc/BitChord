@@ -2,6 +2,7 @@ package com.music.bitchord.ui.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -24,7 +26,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -92,6 +97,19 @@ fun MixesScreen(
 ) {
     val sections = remember(state) { (state as? UiState.Success)?.data?.let(::groupMixes) }
     var selectedRadioTab by remember { mutableStateOf("Semua") }
+    val filterTabs = remember(sections) {
+        if (sections == null || sections.isEmpty) {
+            emptyList()
+        } else {
+            buildList {
+                add("Semua")
+                if (sections.smart.isNotEmpty()) add("Smart Radio")
+                if (sections.stations.isNotEmpty()) add("Stations")
+                if (sections.yours.isNotEmpty()) add("Your Mixes")
+                sections.moods.forEach { add(it.name) }
+            }
+        }
+    }
     PullToRefresh(
         refreshing = refreshing,
         onRefresh = onRefresh,
@@ -135,15 +153,6 @@ fun MixesScreen(
                     if (sections == null || sections.isEmpty) {
                         item(key = "empty") { MessageState(stringResource(Res.string.mixes_none)) }
                     } else {
-                        val filterTabs = remember(sections) {
-                            buildList {
-                                add("Semua")
-                                if (sections.smart.isNotEmpty()) add("Smart Radio")
-                                if (sections.stations.isNotEmpty()) add("Stations")
-                                if (sections.yours.isNotEmpty()) add("Your Mixes")
-                                sections.moods.forEach { add(it.name) }
-                            }
-                        }
                         item(key = "radio-filter-chips") {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
