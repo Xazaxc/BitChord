@@ -1976,7 +1976,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                                 thumbnailUrl = mix.songs.firstOrNull()?.thumbnailUrl,
                                                 videoId = null,
                                                 browseId = mix.id,
-                                                browseType = BrowseType.PLAYLIST,
                                             )
                                         }
                                         publishHomeShelves(

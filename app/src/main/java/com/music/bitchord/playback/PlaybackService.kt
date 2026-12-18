@@ -1817,9 +1817,10 @@ class PlaybackService : MediaLibraryService() {
 
         scope.launch {
             PodcastStateStore.speedFlow.collect { speed ->
-                val currentSong = exoPlayer.currentMediaItem?.toSong()
-                if (currentSong?.isPodcast == true && kotlin.math.abs(exoPlayer.playbackParameters.speed - speed) > 0.01f) {
-                    exoPlayer.setPlaybackSpeed(speed)
+                val p = player ?: return@collect
+                val currentSong = p.currentMediaItem?.toSong()
+                if (currentSong?.isPodcast == true && kotlin.math.abs(p.playbackParameters.speed - speed) > 0.01f) {
+                    p.setPlaybackSpeed(speed)
                 }
             }
         }
