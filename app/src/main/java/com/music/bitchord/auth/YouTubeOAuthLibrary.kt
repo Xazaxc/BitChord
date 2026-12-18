@@ -88,7 +88,7 @@ object YouTubeOAuthLibrary {
             }
 
             val likedReq = Request.Builder()
-                .url("https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails&myRating=like&maxResults=50")
+                .url("https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,topicDetails&myRating=like&maxResults=50")
                 .header("Authorization", "Bearer $accessToken")
                 .build()
             val likedSongs = Http.client.newCall(likedReq).execute().use { resp ->
@@ -100,8 +100,19 @@ object YouTubeOAuthLibrary {
                         val obj = el.jsonObject
                         val videoId = obj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
                         val snippet = obj["snippet"]?.jsonObject ?: return@mapNotNull null
+                        val categoryId = snippet["categoryId"]?.jsonPrimitive?.content
+                        val topics = obj["topicDetails"]?.jsonObject?.get("topicCategories")?.jsonArray
+                            ?.mapNotNull { it.jsonPrimitive.content }
+                            .orEmpty()
                         val title = snippet["title"]?.jsonPrimitive?.content ?: return@mapNotNull null
                         val artist = snippet["channelTitle"]?.jsonPrimitive?.content.orEmpty()
+                        val isMusicOrPodcast = isMusicOrPodcastVideo(
+                            categoryId = categoryId,
+                            topics = topics,
+                            title = title,
+                            channelTitle = artist,
+                        )
+                        if (!isMusicOrPodcast) return@mapNotNull null
                         val thumb = bestThumb(snippet["thumbnails"]?.jsonObject)
                         Song(
                             videoId = videoId,
@@ -166,6 +177,28 @@ object YouTubeOAuthLibrary {
                 playlistTitles = playlistTitles,
             )
         }
+
+    private fun isMusicOrPodcastVideo(
+        categoryId: String?,
+        topics: List<String>,
+        title: String,
+        channelTitle: String,
+    ): Boolean {
+        // YouTube Data API v3 categoryId "10" is Music.
+        if (categoryId == "10") return true
+        if (topics.any { it.contains("Music", ignoreCase = true) || it.contains("Podcast", ignoreCase = true) }) {
+            return true
+        }
+        val combined = "$title $channelTitle".lowercase()
+        return combined.contains("podcast") ||
+            combined.contains("official audio") ||
+            combined.contains("official music") ||
+            combined.contains("music video") ||
+            combined.contains(" - topic") ||
+            combined.contains("vevo") ||
+            combined.contains("lyrics") ||
+            combined.contains("lirik")
+    }
 
     private fun bestThumb(thumbs: JsonObject?): String? = thumbs?.let {
         it["high"]?.jsonObject?.get("url")?.jsonPrimitive?.content

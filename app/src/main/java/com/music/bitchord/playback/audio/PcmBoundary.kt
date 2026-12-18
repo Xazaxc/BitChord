@@ -145,7 +145,7 @@ object PcmBoundary {
             }
             PcmEncoding.PCM_FLOAT -> {
                 for (i in 0 until totalSamples) {
-                    outputBuffer.putFloat(sanitizeFloat(sourceBlock.samples[srcIdx++]).coerceIn(-1.0f, 1.0f))
+                    outputBuffer.putFloat(sanitizeFloat(sourceBlock.samples[srcIdx++]))
                 }
             }
         }

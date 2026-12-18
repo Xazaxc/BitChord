@@ -157,10 +157,22 @@ class LoudnessProcessor {
         if (!holdLimiter && targetGain == 1f && targetTrim >= 1f &&
             abs(currentGain - 1f) < SETTLED && currentTrim >= 1f - SETTLED && reduction >= PARK_REDUCTION
         ) {
-            currentGain = 1f
-            currentTrim = 1f
-            reduction = 1f
-            return
+            // Fast scan: stay bit-exact when all samples are within [-LIMIT, LIMIT]; engage limiter on any over.
+            val samples = block.samples
+            val count = frames * channels
+            var hasOver = false
+            for (i in 0 until count) {
+                if (abs(samples[i]) > LIMIT) {
+                    hasOver = true
+                    break
+                }
+            }
+            if (!hasOver) {
+                currentGain = 1f
+                currentTrim = 1f
+                reduction = 1f
+                return
+            }
         }
 
         val samples = block.samples

@@ -1644,6 +1644,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        if (authStore.sessions.isEmpty() && !authStore.firebaseEmail.isNullOrBlank() && !authStore.firebaseUid.isNullOrBlank()) {
+            val uid = authStore.firebaseUid!!
+            val email = authStore.firebaseEmail!!
+            val resolvedName = authStore.firebaseDisplayName?.takeIf { it.isNotBlank() } ?: email.substringBefore('@')
+            val profileId = "firebase:$uid"
+            val accountId = "firebase:$uid"
+            val restoredSession = GoogleAccountSession(
+                accountId = accountId,
+                cookie = authStore.cookie.orEmpty(),
+                name = resolvedName,
+                email = email,
+                profiles = listOf(
+                    YouTubeProfile(
+                        profileId = profileId,
+                        name = resolvedName,
+                        handle = email,
+                        avatar = null,
+                        pageId = null,
+                        dataSyncId = null,
+                        authUser = null,
+                        isBrandAccount = false,
+                    ),
+                ),
+                activeProfileId = profileId,
+            )
+            authStore.upsertSession(restoredSession)
+            _googleAccounts.value = authStore.sessions
+            _activeAccountId.value = accountId
+            _activeProfileId.value = profileId
+            _selectedChannelKey.value = profileId
+            _selectedChannelName.value = resolvedName
+        }
         startSearchPipeline()
         startSuggestPipeline()
         startTypeaheadMediaPipeline()
