@@ -169,6 +169,7 @@ fun YtMusicLoginScreen(
             if (!savedToken.isNullOrBlank()) {
                 oauthStatus = "Akses YouTube Music OAuth aktif"
                 YouTubeOAuthLibrary.fetchSummary(savedToken).onSuccess { librarySummary = it }
+                currentOnFirebaseSignedIn(restored.uid, restored.email, restored.displayName, savedToken)
             }
         }
     }

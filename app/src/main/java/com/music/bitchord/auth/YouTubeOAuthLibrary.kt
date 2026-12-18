@@ -1,18 +1,25 @@
 package com.music.bitchord.auth
 
 import com.music.bitchord.data.Http
+import com.music.bitchord.data.model.Account
+import com.music.bitchord.data.model.HomeShelf
+import com.music.bitchord.data.model.LibraryPage
+import com.music.bitchord.data.model.ShelfItem
+import com.music.bitchord.data.model.ShelfLayout
+import com.music.bitchord.data.model.Song
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Request
 
 /**
- * Fetches the signed-in listener's YouTube / YouTube Music library metadata
- * (playlists and liked tracks count) using Google Play Services' native OAuth
- * access token — zero WebView or website login required.
+ * Fetches the signed-in listener's YouTube / YouTube Music profile and library
+ * (playlists, liked tracks, and subscriptions) using Google Play Services' native
+ * OAuth access token — zero WebView or website login required.
  */
 object YouTubeOAuthLibrary {
     data class LibrarySummary(
@@ -23,39 +30,146 @@ object YouTubeOAuthLibrary {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    suspend fun fetchSummary(accessToken: String): Result<LibrarySummary> = withContext(Dispatchers.IO) {
+    suspend fun fetchChannelProfile(
+        accessToken: String,
+        fallbackEmail: String,
+        fallbackName: String?,
+    ): Account? = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url("https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true")
+                .header("Authorization", "Bearer $accessToken")
+                .build()
+            val body = Http.client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                resp.body?.string().orEmpty()
+            }
+            val items = json.parseToJsonElement(body).jsonObject["items"]?.jsonArray.orEmpty()
+            val snippet = items.firstOrNull()?.jsonObject?.get("snippet")?.jsonObject
+            val title = snippet?.get("title")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+                ?: fallbackName?.takeIf { it.isNotBlank() }
+                ?: fallbackEmail.substringBefore('@')
+            val thumb = snippet?.get("thumbnails")?.jsonObject?.let { thumbs ->
+                thumbs["high"]?.jsonObject?.get("url")?.jsonPrimitive?.content
+                    ?: thumbs["medium"]?.jsonObject?.get("url")?.jsonPrimitive?.content
+                    ?: thumbs["default"]?.jsonObject?.get("url")?.jsonPrimitive?.content
+            }
+            Account(name = title, email = fallbackEmail, thumbnailUrl = thumb)
+        }.getOrNull()
+    }
+
+    suspend fun fetchLibraryPage(accessToken: String): Result<LibraryPage> = withContext(Dispatchers.IO) {
         runCatching {
             val playlistsReq = Request.Builder()
-                .url("https://www.googleapis.com/youtube/v3/playlists?part=snippet&mine=true&maxResults=25")
+                .url("https://www.googleapis.com/youtube/v3/playlists?part=snippet,contentDetails&mine=true&maxResults=50")
                 .header("Authorization", "Bearer $accessToken")
                 .build()
             val playlistsBody = Http.client.newCall(playlistsReq).execute().use { resp ->
-                if (!resp.isSuccessful) error("YouTube API (${resp.code}): pastikan YouTube Data API v3 aktif di Google Cloud Console")
+                if (!resp.isSuccessful) {
+                    error("YouTube API (${resp.code}): aktifkan YouTube Data API v3 di Google Cloud Console")
+                }
                 resp.body?.string().orEmpty()
             }
-            val playlistsJson = json.parseToJsonElement(playlistsBody).jsonObject
-            val playlistItems = playlistsJson["items"]?.jsonArray.orEmpty()
-            val titles = playlistItems.mapNotNull { el ->
-                el.jsonObject["snippet"]?.jsonObject?.get("title")?.jsonPrimitive?.content
+            val playlistItems = json.parseToJsonElement(playlistsBody).jsonObject["items"]?.jsonArray.orEmpty()
+            val playlistShelfItems = playlistItems.mapNotNull { el ->
+                val obj = el.jsonObject
+                val id = obj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                val snippet = obj["snippet"]?.jsonObject ?: return@mapNotNull null
+                val title = snippet["title"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                val count = obj["contentDetails"]?.jsonObject?.get("itemCount")?.jsonPrimitive?.content
+                val thumb = bestThumb(snippet["thumbnails"]?.jsonObject)
+                ShelfItem(
+                    title = title,
+                    subtitle = count?.let { "$it lagu" } ?: "Playlist",
+                    thumbnailUrl = thumb,
+                    videoId = null,
+                    browseId = "VL$id",
+                )
             }
 
             val likedReq = Request.Builder()
-                .url("https://www.googleapis.com/youtube/v3/videos?part=id&myRating=like&maxResults=25")
+                .url("https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails&myRating=like&maxResults=50")
                 .header("Authorization", "Bearer $accessToken")
                 .build()
-            val likedCount = Http.client.newCall(likedReq).execute().use { resp ->
-                if (!resp.isSuccessful) 0
+            val likedSongs = Http.client.newCall(likedReq).execute().use { resp ->
+                if (!resp.isSuccessful) emptyList()
                 else {
-                    val likedJson = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
-                    likedJson["items"]?.jsonArray?.size ?: 0
+                    val items = json.parseToJsonElement(resp.body?.string().orEmpty())
+                        .jsonObject["items"]?.jsonArray.orEmpty()
+                    items.mapNotNull { el ->
+                        val obj = el.jsonObject
+                        val videoId = obj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                        val snippet = obj["snippet"]?.jsonObject ?: return@mapNotNull null
+                        val title = snippet["title"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                        val artist = snippet["channelTitle"]?.jsonPrimitive?.content.orEmpty()
+                        val thumb = bestThumb(snippet["thumbnails"]?.jsonObject)
+                        Song(
+                            videoId = videoId,
+                            title = title,
+                            artist = artist,
+                            thumbnailUrl = thumb,
+                        )
+                    }
                 }
             }
 
-            LibrarySummary(
-                playlistCount = titles.size,
-                likedCount = likedCount,
-                playlistTitles = titles,
+            val subsReq = Request.Builder()
+                .url("https://www.googleapis.com/youtube/v3/subscriptions?part=snippet&mine=true&maxResults=50")
+                .header("Authorization", "Bearer $accessToken")
+                .build()
+            val subShelfItems = Http.client.newCall(subsReq).execute().use { resp ->
+                if (!resp.isSuccessful) emptyList()
+                else {
+                    val items = json.parseToJsonElement(resp.body?.string().orEmpty())
+                        .jsonObject["items"]?.jsonArray.orEmpty()
+                    items.mapNotNull { el ->
+                        val snippet = el.jsonObject["snippet"]?.jsonObject ?: return@mapNotNull null
+                        val title = snippet["title"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                        val channelId = snippet["resourceId"]?.jsonObject?.get("channelId")?.jsonPrimitive?.content
+                            ?: return@mapNotNull null
+                        val thumb = bestThumb(snippet["thumbnails"]?.jsonObject)
+                        ShelfItem(
+                            title = title,
+                            subtitle = "Channel",
+                            thumbnailUrl = thumb,
+                            videoId = null,
+                            browseId = channelId,
+                        )
+                    }
+                }
+            }
+
+            val shelves = buildList {
+                if (playlistShelfItems.isNotEmpty()) {
+                    add(HomeShelf(title = "Playlists", items = playlistShelfItems, layout = ShelfLayout.CARDS))
+                }
+                if (subShelfItems.isNotEmpty()) {
+                    add(HomeShelf(title = "Subscribed Channels", items = subShelfItems, layout = ShelfLayout.CARDS))
+                }
+            }
+
+            LibraryPage(
+                likedSongs = likedSongs,
+                librarySongs = likedSongs,
+                shelves = shelves,
             )
         }
+    }
+
+    suspend fun fetchSummary(accessToken: String): Result<LibrarySummary> =
+        fetchLibraryPage(accessToken).map { page ->
+            val playlistTitles = page.shelves.firstOrNull { it.title == "Playlists" }
+                ?.items?.map { it.title }.orEmpty()
+            LibrarySummary(
+                playlistCount = playlistTitles.size,
+                likedCount = page.likedSongs.size,
+                playlistTitles = playlistTitles,
+            )
+        }
+
+    private fun bestThumb(thumbs: JsonObject?): String? = thumbs?.let {
+        it["high"]?.jsonObject?.get("url")?.jsonPrimitive?.content
+            ?: it["medium"]?.jsonObject?.get("url")?.jsonPrimitive?.content
+            ?: it["default"]?.jsonObject?.get("url")?.jsonPrimitive?.content
     }
 }

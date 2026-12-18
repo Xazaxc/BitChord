@@ -612,7 +612,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _lyricsChecked.value = true
     }
 
-    private val _account = MutableStateFlow<Account?>(null)
+    private val _account = MutableStateFlow<Account?>(
+        authStore.activeSession?.let { sess ->
+            val name = sess.name.ifBlank { authStore.firebaseDisplayName ?: sess.email.substringBefore('@') }
+            Account(
+                name = name,
+                email = sess.email.ifBlank { authStore.firebaseEmail.orEmpty() },
+                thumbnailUrl = sess.profiles.firstOrNull { it.profileId == sess.activeProfileId }?.avatar,
+            )
+        } ?: authStore.firebaseEmail?.let { email ->
+            Account(
+                name = authStore.firebaseDisplayName?.takeIf { it.isNotBlank() } ?: email.substringBefore('@'),
+                email = email,
+                thumbnailUrl = null,
+            )
+        },
+    )
     val account: StateFlow<Account?> = _account.asStateFlow()
 
     /**
@@ -1731,9 +1746,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun loadAccount() {
         val identity = listenerKey()
         viewModelScope.launch {
-            val account = YtMusicRepository.account().getOrNull()
+            var account = if (Innertube.cookie?.let { AuthStore.hasApiSid(it) } == true) {
+                YtMusicRepository.account().getOrNull()
+            } else null
+            if (account == null && !authStore.firebaseEmail.isNullOrBlank()) {
+                val email = authStore.firebaseEmail!!
+                val token = authStore.youtubeOAuthToken
+                    ?: (com.music.bitchord.auth.FirebaseGoogleSignInBridge.delegate
+                        ?.authorizeYouTube(getApplication(), email) as? com.music.bitchord.auth.YouTubeOAuthOutcome.Granted)
+                        ?.accessToken?.also { authStore.youtubeOAuthToken = it }
+                account = if (!token.isNullOrBlank()) {
+                    com.music.bitchord.auth.YouTubeOAuthLibrary.fetchChannelProfile(
+                        accessToken = token,
+                        fallbackEmail = email,
+                        fallbackName = authStore.firebaseDisplayName,
+                    )
+                } else null
+                if (account == null) {
+                    account = Account(
+                        name = authStore.firebaseDisplayName?.takeIf { it.isNotBlank() } ?: email.substringBefore('@'),
+                        email = email,
+                        thumbnailUrl = null,
+                    )
+                }
+            }
             if (identity != listenerKey()) return@launch
-            _account.value = account
+            if (account != null) {
+                _account.value = account
+            }
             // A channel picked in the in-app browser arrives as ids and nothing
             // else — the page's `ytcfg` never says what the channel is called.
             // The account menu, asked *as* that channel, answers with its name,
@@ -2313,18 +2353,48 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun fetchLibrary(identity: String?) {
-        val next = YtMusicRepository.library().fold(
-            onSuccess = { page ->
-                // Liked Music is published with just its first page on the tab;
-                // the rest of the collection is synced into LikeState here, in
-                // this ViewModel's scope, so it is cancelled with the screen and
-                // a liked track past the first page still reads as liked.
-                page.likedContinuation?.let { token -> syncLikedMusic(identity, token) }
-                if (page.isEmpty) UiState.Error(text(R.string.library_empty))
-                else UiState.Success(page.copy(likedContinuation = null))
-            },
-            onFailure = { UiState.Error(it.friendly()) },
-        )
+        val hasCookie = Innertube.cookie?.let { AuthStore.hasApiSid(it) } == true
+        val innertubeResult = if (hasCookie) YtMusicRepository.library() else null
+        val next = if (innertubeResult != null && innertubeResult.isSuccess && !innertubeResult.getOrThrow().isEmpty) {
+            val page = innertubeResult.getOrThrow()
+            page.likedContinuation?.let { token -> syncLikedMusic(identity, token) }
+            UiState.Success(page.copy(likedContinuation = null))
+        } else {
+            val email = authStore.firebaseEmail
+            val token = authStore.youtubeOAuthToken
+                ?: if (!email.isNullOrBlank()) {
+                    (com.music.bitchord.auth.FirebaseGoogleSignInBridge.delegate
+                        ?.authorizeYouTube(getApplication(), email) as? com.music.bitchord.auth.YouTubeOAuthOutcome.Granted)
+                        ?.accessToken?.also { authStore.youtubeOAuthToken = it }
+                } else null
+            if (!token.isNullOrBlank()) {
+                var oauthResult = com.music.bitchord.auth.YouTubeOAuthLibrary.fetchLibraryPage(token)
+                if (oauthResult.isFailure && !email.isNullOrBlank()) {
+                    val refreshed = (com.music.bitchord.auth.FirebaseGoogleSignInBridge.delegate
+                        ?.authorizeYouTube(getApplication(), email) as? com.music.bitchord.auth.YouTubeOAuthOutcome.Granted)
+                        ?.accessToken
+                    if (!refreshed.isNullOrBlank() && refreshed != token) {
+                        authStore.youtubeOAuthToken = refreshed
+                        oauthResult = com.music.bitchord.auth.YouTubeOAuthLibrary.fetchLibraryPage(refreshed)
+                    }
+                }
+                oauthResult.fold(
+                    onSuccess = { page ->
+                        if (page.isEmpty) UiState.Error(text(R.string.library_empty))
+                        else UiState.Success(page)
+                    },
+                    onFailure = { UiState.Error(it.friendly()) },
+                )
+            } else {
+                innertubeResult?.fold(
+                    onSuccess = { page ->
+                        if (page.isEmpty) UiState.Error(text(R.string.library_empty))
+                        else UiState.Success(page.copy(likedContinuation = null))
+                    },
+                    onFailure = { UiState.Error(it.friendly()) },
+                ) ?: UiState.Error(text(R.string.library_empty))
+            }
+        }
         if (identity == listenerKey()) _library.value = next
     }
 
@@ -3927,17 +3997,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (!oauthToken.isNullOrBlank()) {
                 authStore.youtubeOAuthToken = oauthToken
             }
+            val channelAccount = if (!oauthToken.isNullOrBlank()) {
+                com.music.bitchord.auth.YouTubeOAuthLibrary.fetchChannelProfile(
+                    accessToken = oauthToken,
+                    fallbackEmail = email,
+                    fallbackName = displayName,
+                )
+            } else null
             val accountId = authStore.sessions.firstOrNull {
                 it.email.equals(email, ignoreCase = true)
             }?.accountId ?: "firebase:$uid"
             val previous = authStore.sessions.firstOrNull { it.accountId == accountId }
-            val resolvedName = displayName?.takeIf { it.isNotBlank() } ?: email.substringBefore('@')
+            val resolvedName = channelAccount?.name
+                ?: displayName?.takeIf { it.isNotBlank() }
+                ?: email.substringBefore('@')
+            val resolvedAvatar = channelAccount?.thumbnailUrl
+                ?: previous?.profiles?.firstOrNull()?.avatar
             val profileId = previous?.activeProfileId ?: "firebase:$uid"
             val profile = YouTubeProfile(
                 profileId = profileId,
                 name = resolvedName,
                 handle = email,
-                avatar = previous?.profiles?.firstOrNull()?.avatar,
+                avatar = resolvedAvatar,
                 pageId = previous?.profiles?.firstOrNull()?.pageId,
                 dataSyncId = previous?.profiles?.firstOrNull()?.dataSyncId,
                 authUser = previous?.profiles?.firstOrNull()?.authUser,
@@ -3960,12 +4041,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _account.value = Account(
                 name = resolvedName,
                 email = email,
-                thumbnailUrl = profile.avatar,
+                thumbnailUrl = resolvedAvatar,
             )
             _signedIn.value = true
             reloadForAccount()
             if (!oauthToken.isNullOrBlank()) {
-                com.music.bitchord.auth.YouTubeOAuthLibrary.fetchSummary(oauthToken)
+                runCatching {
+                    com.music.bitchord.data.backup.DriveBackup.signedIn(getApplication(), oauthToken)
+                }
             }
         }
     }
