@@ -83,13 +83,13 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         mkdir -p release-apks
-        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit17-HP-universal.apk
-        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit17-HP-arm64.apk
-        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit17-TV-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit18-HP-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit18-HP-arm64.apk
+        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit18-TV-universal.apk
         gh release edit v1.11.1-custom \
-          --title "BitChord v1.11.1 (Edit #17)" \
-          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). AutoMix + SmartRecommender BPM/Key/Energy sequencing aktif di Autoplay & Radio, dan Home Charts memakai FEmusic_charts resmi tanpa spam regional. Untuk HP Android gunakan **BitChord-v1.11.1-Edit17-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit17-TV-universal.apk**."
+          --title "BitChord v1.11.1 (Edit #18)" \
+          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Dual Update System (Repo Mandiri in-app Download & Install + Resmi notifikasi), Smart Shuffle, Artist Blacklist di menu lagu, Vocal-Safe AutoMix, Daily Mixes, dan Auto-Refresh Spotify. Untuk HP Android gunakan **BitChord-v1.11.1-Edit18-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit18-TV-universal.apk**."
         gh release upload v1.11.1-custom release-apks/*.apk --clobber
-        for old in BitChord-v1.11.1-Edit16-HP-universal.apk BitChord-v1.11.1-Edit16-HP-arm64.apk BitChord-v1.11.1-Edit16-TV-universal.apk; do
+        for old in BitChord-v1.11.1-Edit17-HP-universal.apk BitChord-v1.11.1-Edit17-HP-arm64.apk BitChord-v1.11.1-Edit17-TV-universal.apk; do
           gh release delete-asset v1.11.1-custom "$old" --yes || true
         done

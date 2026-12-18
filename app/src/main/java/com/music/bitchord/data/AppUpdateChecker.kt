@@ -52,6 +52,10 @@ object AppUpdateChecker {
         val apkSize: Long? = null,
         /** The release's own Markdown body, shown as this update's "what's new". */
         val notes: String?,
+        /** True when this update comes from the user's personal fork (allows in-app Download & Install). */
+        val isPersonalFork: Boolean = false,
+        /** Optional source label shown in the update dialog header. */
+        val sourceLabel: String? = null,
     )
 
     internal data class UpdateAsset(
@@ -80,6 +84,10 @@ object AppUpdateChecker {
     private const val RELEASES_URL =
         "https://api.github.com/repos/kushagrasinghx/BitChord/releases"
     private const val LATEST_RELEASE_URL = "$RELEASES_URL/latest"
+    private const val FORK_LATEST_RELEASE_URL =
+        "https://api.github.com/repos/Xazaxc/BitChord/releases/latest"
+    const val CURRENT_EDIT_NUMBER = 18
+    private val EDIT_NUMBER_REGEX = Regex("""Edit\s*#?(\d+)""", RegexOption.IGNORE_CASE)
     /** Newest first; how far back the TV app looks for the last release that shipped it. */
     private const val RECENT_RELEASES_URL = "$RELEASES_URL?per_page=30"
     private const val TV_APK_PREFIX = "BitChordTV-"
@@ -112,10 +120,19 @@ object AppUpdateChecker {
     )
 
     suspend fun check() = withContext(Dispatchers.IO) {
+        val prefix = BuildConfig.UPDATE_APK_PREFIX
+        val abis = Build.SUPPORTED_ABIS.toList()
+        val isTv = prefix == TV_APK_PREFIX
+
+        // 1. Personal fork check (Xazaxc/BitChord) — supports full in-app Download & Install.
+        val forkUpdate = runCatching { checkPersonalFork(abis, isTv) }.getOrNull()
+        if (forkUpdate != null) {
+            _available.value = forkUpdate
+            return@withContext
+        }
+
+        // 2. Official upstream check (kushagrasinghx/BitChord) — notification-only.
         runCatching {
-            val prefix = BuildConfig.UPDATE_APK_PREFIX
-            val abis = Build.SUPPORTED_ABIS.toList()
-            val isTv = prefix == TV_APK_PREFIX
             val request = Request.Builder()
                 .url(if (isTv) RECENT_RELEASES_URL else LATEST_RELEASE_URL)
                 .build()
@@ -141,9 +158,47 @@ object AppUpdateChecker {
                     apkSha256 = asset?.sha256,
                     apkSize = asset?.size,
                     notes = release["body"]?.jsonPrimitive?.contentOrNull,
+                    isPersonalFork = false,
+                    sourceLabel = "Rilis Resmi BitChord",
                 )
             }
         }
+    }
+
+    private fun checkPersonalFork(abis: List<String>, isTv: Boolean): UpdateInfo? {
+        val request = Request.Builder().url(FORK_LATEST_RELEASE_URL).build()
+        val body = Http.client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) null else response.body?.string()
+        } ?: return null
+        val release = json.parseToJsonElement(body) as? JsonObject ?: return null
+        val title = release["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val remoteEdit = EDIT_NUMBER_REGEX.find(title)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return null
+        if (remoteEdit <= CURRENT_EDIT_NUMBER) return null
+        val url = release["html_url"]?.jsonPrimitive?.contentOrNull ?: return null
+        val assets = release["assets"] as? JsonArray ?: return null
+        val wantedSuffix = when {
+            isTv -> "-TV-universal.apk"
+            abis.any { it.equals("arm64-v8a", ignoreCase = true) } -> "-HP-arm64.apk"
+            else -> "-HP-universal.apk"
+        }
+        val fallbackSuffix = if (isTv) "-TV-universal.apk" else "-HP-universal.apk"
+        val picked = assets.mapNotNull { it as? JsonObject }.let { list ->
+            list.firstOrNull { it["name"]?.jsonPrimitive?.contentOrNull?.endsWith(wantedSuffix, true) == true }
+                ?: list.firstOrNull { it["name"]?.jsonPrimitive?.contentOrNull?.endsWith(fallbackSuffix, true) == true }
+        } ?: return null
+        val apkUrl = picked["browser_download_url"]?.jsonPrimitive?.contentOrNull ?: return null
+        val digest = picked["digest"]?.jsonPrimitive?.contentOrNull?.removePrefix("sha256:")
+        val size = picked["size"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+        return UpdateInfo(
+            version = "${BuildConfig.VERSION_NAME} (Edit #$remoteEdit)",
+            releaseUrl = url,
+            apkUrl = apkUrl,
+            apkSha256 = digest,
+            apkSize = size,
+            notes = release["body"]?.jsonPrimitive?.contentOrNull,
+            isPersonalFork = true,
+            sourceLabel = "Pembaruan Repo Mandiri (Xazaxc/BitChord)",
+        )
     }
 
     /**

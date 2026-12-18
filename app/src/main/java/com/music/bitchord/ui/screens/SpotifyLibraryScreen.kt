@@ -72,7 +72,7 @@ fun SpotifyLibraryScreen(
         }
         loading = true
         error = null
-        runCatching { SpotifyLibrary.playlists() }
+        runCatching { SpotifyLibrary.playlistsIfStale() }
             .onSuccess { playlists = it }
             .onFailure { error = it.message }
         loading = false

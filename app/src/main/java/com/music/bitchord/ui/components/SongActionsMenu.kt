@@ -396,6 +396,21 @@ fun SongActionsMenu(
         ActionRow(SfIcons.Info, stringResource(R.string.song_info), accent = palette.accent) {
             showingSongInfo = true
         }
+        if (song.artist.isNotBlank() && !song.isPodcast) {
+            val ctx = LocalContext.current
+            ActionRow(
+                icon = SfIcons.Warning,
+                label = "Jangan rekomendasikan ${song.artist}",
+                accent = palette.accent,
+            ) {
+                com.music.bitchord.playback.SmartRecommender.blockArtist(song.artist)
+                android.widget.Toast.makeText(
+                    ctx,
+                    "${song.artist} disembunyikan dari rekomendasi",
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
 
         // The player's own: about the track playing right now rather than
         // about the song as a thing in a library.

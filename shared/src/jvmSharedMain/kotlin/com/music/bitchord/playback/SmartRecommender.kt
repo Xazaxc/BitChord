@@ -109,7 +109,73 @@ object SmartRecommender {
     private val artistSkips = mutableMapOf<String, Int>()
     private val likedIds = mutableSetOf<String>()
     private val skippedIds = mutableSetOf<String>()
+    private val blockedArtists = mutableSetOf<String>()
     private val recentSeeds = ArrayDeque<Song>(MAX_RECENT_SEEDS)
+
+    /** Permanently hides an artist from Home, Top Picks, Radio & Autoplay (#28). */
+    fun blockArtist(artist: String) = synchronized(sessionSignalsLock) {
+        for (key in QueueBuilder.artistSet(artist)) {
+            blockedArtists += key
+            artistAffinity.remove(key)
+        }
+    }
+
+    fun unblockArtist(artist: String) = synchronized(sessionSignalsLock) {
+        for (key in QueueBuilder.artistSet(artist)) {
+            blockedArtists -= key
+        }
+    }
+
+    fun isArtistBlocked(artist: String): Boolean = synchronized(sessionSignalsLock) {
+        QueueBuilder.artistSet(artist).any { it in blockedArtists }
+    }
+
+    /**
+     * Spotify-style Smart Shuffle (#27): injects 1 BPM/mood-matched discovery
+     * track after every [interval] songs from the user's own playlist.
+     */
+    fun smartShuffle(
+        playlistSongs: List<Song>,
+        discoveryPool: List<Song>,
+        interval: Int = 3,
+    ): List<Song> {
+        if (playlistSongs.isEmpty() || discoveryPool.isEmpty()) return playlistSongs
+        val seen = playlistSongs.mapTo(HashSet()) { it.videoId }
+        val fresh = discoveryPool.filter { it.videoId !in seen && !isArtistBlocked(it.artist) }
+        if (fresh.isEmpty()) return playlistSongs
+        val out = ArrayList<Song>(playlistSongs.size + fresh.size)
+        var discIdx = 0
+        playlistSongs.forEachIndexed { idx, song ->
+            out += song
+            if ((idx + 1) % interval == 0 && discIdx < fresh.size) {
+                out += fresh[discIdx++]
+            }
+        }
+        return out
+    }
+
+    /**
+     * Builds up to 4 automatic Daily Mix playlists grouped by vibe/artist cluster (#31).
+     */
+    fun buildDailyMixes(recentPlays: List<Song>): List<DynamicPlaylist> {
+        val music = recentPlays.filterNot { it.isPodcast || isArtistBlocked(it.artist) }.distinctBy { it.videoId }
+        if (music.size < 4) return emptyList()
+        val byPrimaryArtist = music.groupBy { QueueBuilder.artistSet(it.artist).firstOrNull() ?: "mix" }
+            .values
+            .sortedByDescending { it.size }
+        val buckets = Array(4) { mutableListOf<Song>() }
+        byPrimaryArtist.forEachIndexed { i, group ->
+            buckets[i % 4].addAll(group)
+        }
+        return buckets.mapIndexedNotNull { idx, list ->
+            if (list.isEmpty()) null else DynamicPlaylist(
+                id = "smart:daily_mix_${idx + 1}",
+                title = "Daily Mix ${idx + 1}",
+                subtitle = list.map { it.artist }.distinct().take(3).joinToString(", "),
+                songs = list.take(25),
+            )
+        }
+    }
 
     private const val MAX_RECENT_SEEDS = 8
 
@@ -276,6 +342,9 @@ object SmartRecommender {
         }
         var score = rankRelevance * 2.0
 
+        // Filter out any artist explicitly blocked by the user (#28).
+        if (isArtistBlocked(candidate.artist)) return -100.0
+
         val candidateArtists = QueueBuilder.artistSet(candidate.artist)
 
         // Taste profile signals (likes, completed plays, early skips).
@@ -317,9 +386,12 @@ object SmartRecommender {
                 score += max(0.0, 0.85 - energyDiff * 1.6)
             }
 
-            // Gentle vocal-flow continuity (avoid jarring vocal <-> pure instrumental jumps unless close).
+            // Gentle vocal-flow continuity & vocal-safe AutoMix cue bonus (#29).
             val vocalDiff = abs(seedAnalysis.vocalProbability - candidateAnalysis.vocalProbability)
             score += max(0.0, 0.35 - vocalDiff * 0.5)
+            if (seedAnalysis.vocalProbability < 0.45 && candidateAnalysis.vocalProbability < 0.45) {
+                score += 0.3
+            }
 
             // Time-of-day mood alignment (#17).
             score += timeMoodBonus(candEnergy, candidateAnalysis.bpm)

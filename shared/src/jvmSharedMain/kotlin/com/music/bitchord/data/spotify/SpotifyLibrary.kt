@@ -71,6 +71,20 @@ object SpotifyLibrary {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val mediaType = "application/json; charset=utf-8".toMediaType()
 
+    @Volatile
+    private var cachedPlaylists: List<SpotifyPlaylist>? = null
+
+    @Volatile
+    private var cachedPlaylistsAtMs: Long = 0L
+
+    /** Auto-refreshes Spotify playlists in the background when cache is stale (#32). */
+    suspend fun playlistsIfStale(maxAgeMs: Long = 15 * 60_000L): List<SpotifyPlaylist> {
+        val now = System.currentTimeMillis()
+        val cached = cachedPlaylists
+        if (cached != null && now - cachedPlaylistsAtMs < maxAgeMs) return cached
+        return playlists()
+    }
+
     /** Every playlist in the library, however many pages it takes. */
     suspend fun playlists(): List<SpotifyPlaylist> = withContext(Dispatchers.IO) {
         val headers = authHeaders()
@@ -84,7 +98,10 @@ object SpotifyLibrary {
         }
         // Liked Songs is not a playlist to Spotify's library query, so it is
         // always offered first rather than depending on it turning up there.
-        listOf(SpotifyPlaylist(id = LIKED_ID, name = "Liked Songs", owner = null, imageUrl = LIKED_COVER)) + collected
+        val result = listOf(SpotifyPlaylist(id = LIKED_ID, name = "Liked Songs", owner = null, imageUrl = LIKED_COVER)) + collected
+        cachedPlaylists = result
+        cachedPlaylistsAtMs = System.currentTimeMillis()
+        result
     }
 
     /**

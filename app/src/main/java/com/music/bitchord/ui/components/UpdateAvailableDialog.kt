@@ -147,6 +147,15 @@ fun UpdateAvailableDialog(
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                 )
+                update.sourceLabel?.let { label ->
+                    Text(
+                        text = label,
+                        modifier = Modifier.padding(top = 4.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center,
+                    )
+                }
                 Text(
                     text = when (state) {
                         is AppUpdateChecker.DownloadState.Downloading ->
@@ -255,7 +264,13 @@ fun UpdateAvailableDialog(
                     AlertAction(label = stringResource(R.string.open_releases_page), emphasised = false, onClick = onOpenReleasePage)
                 }
                 else -> {
-                    AlertAction(label = stringResource(R.string.remind_me_later), emphasised = true, onClick = onDismiss)
+                    if (update.isPersonalFork && !update.apkUrl.isNullOrBlank()) {
+                        AlertAction(label = stringResource(R.string.download_now), emphasised = true, onClick = onDownload)
+                        AlertRule()
+                        AlertAction(label = stringResource(R.string.remind_me_later), emphasised = false, onClick = onDismiss)
+                    } else {
+                        AlertAction(label = stringResource(R.string.remind_me_later), emphasised = true, onClick = onDismiss)
+                    }
                 }
             }
         }
