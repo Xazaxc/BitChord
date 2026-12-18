@@ -452,6 +452,16 @@ internal fun <T> loadedWhole(songs: List<T>, continuation: String?): List<T> =
 
 
 class MainActivity : AppCompatActivity() {
+    private var inPipMode by mutableStateOf(false)
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: android.content.res.Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPipMode = isInPictureInPictureMode
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -464,6 +474,23 @@ class MainActivity : AppCompatActivity() {
         val pendingCrash = com.music.bitchord.data.CrashLogStore.consumeLastCrash(this)
         setContent {
             val shownVideoId by com.music.bitchord.ui.player.MusicVideoEngine.shownVideoId.collectAsStateWithLifecycle()
+            if (inPipMode && shownVideoId != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    com.music.bitchord.ui.player.AndroidMusicVideo(
+                        videoId = shownVideoId!!,
+                        fit = true,
+                        onRenderedChanged = {},
+                        modifier = Modifier.fillMaxSize(),
+                        priority = 10,
+                    )
+                }
+                return@setContent
+            }
             LaunchedEffect(shownVideoId) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     runCatching {

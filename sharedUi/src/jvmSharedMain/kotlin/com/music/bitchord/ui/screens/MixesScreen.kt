@@ -139,6 +139,16 @@ fun MixesScreen(
                                 StationGrid(sections.stations, onItemClick, onItemLongPress)
                             }
                         }
+                        if (sections.smart.isNotEmpty()) {
+                            item(key = "smart") {
+                                FeatureCarousel(
+                                    title = "Daily Mixes & Smart Radio",
+                                    items = sections.smart,
+                                    onItemClick = onItemClick,
+                                    onItemLongPress = onItemLongPress,
+                                )
+                            }
+                        }
                         if (sections.yours.isNotEmpty()) {
                             item(key = "yours") {
                                 FeatureCarousel(
@@ -376,8 +386,9 @@ internal class MixSections(
     val stations: List<ShelfItem>,
     val yours: List<ShelfItem>,
     val moods: List<MoodMixes>,
+    val smart: List<ShelfItem> = emptyList(),
 ) {
-    val isEmpty: Boolean get() = stations.isEmpty() && yours.isEmpty() && moods.isEmpty()
+    val isEmpty: Boolean get() = stations.isEmpty() && yours.isEmpty() && moods.isEmpty() && smart.isEmpty()
 }
 
 /**
@@ -398,6 +409,7 @@ internal class MixSections(
 internal fun groupMixes(mixes: List<KeyedMix>): MixSections {
     val unique = mixes.distinctBy { it.item.browseId ?: it.item.title }
     val stations = mutableListOf<Pair<Int, ShelfItem>>()
+    val smart = mutableListOf<ShelfItem>()
     val yours = mutableListOf<ShelfItem>()
     // Keyed by the lower-cased English name; the value keeps the English
     // name as the page first spelled it. A Supermix sorts ahead of the
@@ -412,6 +424,7 @@ internal fun groupMixes(mixes: List<KeyedMix>): MixSections {
         val supermix = MOOD_SUPERMIX.matchEntire(key)
         val numbered = NUMBERED_MIX.matchEntire(key)
         when {
+            mix.item.browseId?.startsWith("smart:") == true -> smart += mix.item
             rank >= 0 -> stations += rank to mix.item
             supermix != null -> addMood(supermix.groupValues[1], 0, mix.item)
             numbered != null && !numbered.groupValues[1].equals("My", ignoreCase = true) ->
@@ -432,6 +445,7 @@ internal fun groupMixes(mixes: List<KeyedMix>): MixSections {
                 items = sorted.map { it.second },
             )
         },
+        smart = smart,
     )
 }
 

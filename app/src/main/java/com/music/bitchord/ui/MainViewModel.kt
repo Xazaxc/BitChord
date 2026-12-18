@@ -1829,9 +1829,45 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun fetchMixes(identity: String?) {
+        val smartMixes = runCatching {
+            val recent = YtMusicRepository.homeRecentlyPlayed().getOrNull()?.items.orEmpty()
+                .mapNotNull { item ->
+                    item.videoId?.let { vid ->
+                        Song(
+                            videoId = vid,
+                            title = item.title,
+                            artist = item.subtitle,
+                            thumbnailUrl = item.thumbnailUrl,
+                            fromAutoplay = false,
+                        )
+                    }
+                }
+            val generated = com.music.bitchord.playback.SmartRecommender.buildDailyMixes(recent) +
+                com.music.bitchord.playback.SmartRecommender.buildDynamicPlaylists(
+                    recent,
+                    com.music.bitchord.playback.PodcastStateStore.unfinishedEpisodes(),
+                )
+            generated.map { mix ->
+                smartMixSongs[mix.id] = mix.songs
+                KeyedMix(
+                    item = ShelfItem(
+                        title = mix.title,
+                        subtitle = mix.subtitle,
+                        thumbnailUrl = mix.songs.firstOrNull()?.thumbnailUrl,
+                        videoId = null,
+                        browseId = mix.id,
+                    ),
+                    englishTitle = mix.title,
+                )
+            }
+        }.getOrDefault(emptyList())
+
         val state: UiState<List<KeyedMix>> = YtMusicRepository.mixedForYouKeyed().fold(
-            onSuccess = { UiState.Success(it) },
-            onFailure = { UiState.Error(it.friendly()) },
+            onSuccess = { UiState.Success(smartMixes + it) },
+            onFailure = {
+                if (smartMixes.isNotEmpty()) UiState.Success(smartMixes)
+                else UiState.Error(it.friendly())
+            },
         )
         // A switch while this was in flight has already asked for the new
         // listener's; this answer is for someone who is no longer here.
