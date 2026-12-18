@@ -93,6 +93,7 @@ fun UpdateAvailableDialog(
 ) {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val state by AppUpdateChecker.download.collectAsStateWithLifecycle()
+    val availableUpdate by AppUpdateChecker.available.collectAsStateWithLifecycle()
     val shape = RoundedCornerShape(ALERT_CORNER)
 
     Box(
@@ -147,7 +148,7 @@ fun UpdateAvailableDialog(
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                 )
-                update.sourceLabel?.let { label ->
+                availableUpdate?.sourceLabel?.let { label ->
                     Text(
                         text = label,
                         modifier = Modifier.padding(top = 4.dp),
@@ -264,7 +265,8 @@ fun UpdateAvailableDialog(
                     AlertAction(label = stringResource(R.string.open_releases_page), emphasised = false, onClick = onOpenReleasePage)
                 }
                 else -> {
-                    if (update.isPersonalFork && !update.apkUrl.isNullOrBlank()) {
+                    val info = availableUpdate
+                    if (info?.isPersonalFork == true && !info.apkUrl.isNullOrBlank()) {
                         AlertAction(label = stringResource(R.string.download_now), emphasised = true, onClick = onDownload)
                         AlertRule()
                         AlertAction(label = stringResource(R.string.remind_me_later), emphasised = false, onClick = onDismiss)
