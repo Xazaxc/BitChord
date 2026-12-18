@@ -132,6 +132,11 @@ fun YtMusicLoginScreen(
     var oauthStatus by remember { mutableStateOf<String?>(null) }
     var librarySummary by remember { mutableStateOf<YouTubeOAuthLibrary.LibrarySummary?>(null) }
 
+    val currentOnCaptured by rememberUpdatedState(onCaptured)
+    val currentOnUnavailable by rememberUpdatedState(onCaptureUnavailable)
+    val currentOnPageReady by rememberUpdatedState(onPageReady)
+    val currentOnFirebaseSignedIn by rememberUpdatedState(onFirebaseSignedIn)
+
     val consentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult(),
     ) { res ->
@@ -152,11 +157,6 @@ fun YtMusicLoginScreen(
             }
         }
     }
-
-    val currentOnCaptured by rememberUpdatedState(onCaptured)
-    val currentOnUnavailable by rememberUpdatedState(onCaptureUnavailable)
-    val currentOnPageReady by rememberUpdatedState(onPageReady)
-    val currentOnFirebaseSignedIn by rememberUpdatedState(onFirebaseSignedIn)
 
     // Silently restore an already-authorized Firebase Google account & YouTube OAuth on sign-in open
     LaunchedEffect(mode, firebaseDelegate) {

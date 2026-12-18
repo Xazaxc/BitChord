@@ -293,7 +293,7 @@ object DriveBackup {
                 chooseNewDevice(context)
             } else {
                 // Automatically restore settings & listening history from the most recent device backup.
-                val latest = found.maxByOrNull { it.lastSyncAt } ?: found.first()
+                val latest = found.maxByOrNull { it.updatedAt } ?: found.first()
                 restoreAs(context, latest)
             }
         }
