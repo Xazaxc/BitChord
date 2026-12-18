@@ -8659,7 +8659,11 @@ class PlaybackService : MediaLibraryService() {
             requestedMode = AppSettings.outputPcmMode.value,
             routeKind = routeKind,
             advertisesPcmFloat = advertisesFloat || directFloatSupported,
-            bluetoothCodecBitDepth = bluetoothCodecBitDepth(routeKind),
+            bluetoothCodecBitDepth = if (AppSettings.outputPcmMode.value == com.music.bitchord.data.settings.OutputPcmMode.FLOAT_32) {
+                bluetoothCodecBitDepth(routeKind)
+            } else {
+                null
+            },
         )
     }
 

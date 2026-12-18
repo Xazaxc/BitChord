@@ -1584,7 +1584,7 @@ internal fun FindYourMoodShelf(
             rows.forEachIndexed { rowIndex, rowMoods ->
                 if (rowMoods.isNotEmpty()) {
                     val rowState = rememberLazyListState(
-                        initialFirstVisibleItemIndex = if (rowIndex == 1) (rowMoods.size / 2).coerceAtLeast(0) else 0,
+                        initialFirstVisibleItemIndex = if (rowIndex == 1) (rowMoods.size - 1).coerceAtLeast(0) else 0,
                     )
                     var lastTouchAt by remember { mutableStateOf(0L) }
                     LaunchedEffect(rowState, rowIndex, rowMoods.size) {
@@ -1598,14 +1598,14 @@ internal fun FindYourMoodShelf(
                                 } else if (direction < 0f && !rowState.canScrollBackward) {
                                     direction = 1f
                                 }
-                                rowState.scrollBy(direction * 0.7f)
+                                rowState.scrollBy(direction * 0.85f)
                             }
                         }
                     }
                     ShelfRow(
                         state = rowState,
                         contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.pointerInput(rowState) {
                             awaitPointerEventScope {
                                 while (true) {
@@ -1619,7 +1619,7 @@ internal fun FindYourMoodShelf(
                             MoodCompactTile(
                                 mood = mood,
                                 onClick = onClick,
-                                modifier = Modifier.width(184.dp),
+                                modifier = Modifier.width(192.dp),
                             )
                         }
                     }
@@ -1657,7 +1657,7 @@ fun MoodGridPage(
     }
 }
 
-/** Compact horizontal pill tile for [FindYourMoodShelf] so 2 rows never overlap. */
+/** Liquid Glass horizontal mood pill for [FindYourMoodShelf] with ambient mood glow & zero overlap. */
 @Composable
 private fun MoodCompactTile(
     mood: TopPickMood,
@@ -1665,33 +1665,43 @@ private fun MoodCompactTile(
     modifier: Modifier = Modifier,
 ) {
     val title = stringResource(mood.titleRes())
-    val shape = RoundedCornerShape(14.dp)
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    val shape = RoundedCornerShape(18.dp)
+    Box(
         modifier = modifier
-            .height(56.dp)
+            .height(60.dp)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
             .thumbnailBorder(shape)
-            .clickable { onClick(mood, title) }
-            .padding(horizontal = 7.dp, vertical = 7.dp),
+            .clickable { onClick(mood, title) },
     ) {
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(10.dp)),
-        ) {
-            MoodArt(mood, mood.style(), Modifier.fillMaxSize(), square = true, still = false)
+        // Subtle full-bleed ambient animated mood glow behind the frosted pill
+        Box(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 0.24f }) {
+            MoodArt(mood, mood.style(), Modifier.fillMaxSize(), square = false, still = false)
         }
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onBackground,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .thumbnailBorder(RoundedCornerShape(12.dp)),
+            ) {
+                MoodArt(mood, mood.style(), Modifier.fillMaxSize(), square = true, still = false)
+            }
+            Spacer(Modifier.width(11.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 

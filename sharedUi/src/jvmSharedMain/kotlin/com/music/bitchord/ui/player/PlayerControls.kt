@@ -474,7 +474,8 @@ private fun NerdStatsLines(song: Song) {
         // Only when Automix is actually switched on: otherwise this would
         // report on analysis nothing is going to use, which is noise rather
         // than a stat.
-        if (smartFadeOn) {
+        // Hide the AutoMix status line on video songs so it never overlaps the 16:9 video frame.
+        if (smartFadeOn && !song.isVideoOrigin) {
             Text(
                 // Both sides always named, even when they agree, so the line
                 // reads the same way every time and the eye can find the half

@@ -83,15 +83,15 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         mkdir -p release-apks
-        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit29-HP-universal.apk
-        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit29-HP-arm64.apk
-        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit29-TV-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit30-HP-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit30-HP-arm64.apk
+        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit30-TV-universal.apk
         for old in $(gh release view v1.11.1-custom --json assets -q '.assets[].name'); do
           case "$old" in
             *.apk) gh release delete-asset v1.11.1-custom "$old" --yes || true ;;
           esac
         done
         gh release edit v1.11.1-custom \
-          --title "BitChord v1.11.1 (Edit #29)" \
-          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Perbaikan overlap tulisan AutoMix/debug di bawah video player, perbaikan Picture-in-Picture agar video overlay tanpa meng-unmount BitChordApp, Find Your Mood landscape penuh dengan seluruh mood & lebar kartu 184dp tanpa terpotong, perbaikan tambah/pindah akun Firebase di Switch Account, serta penyaringan Subscribed Channels khusus Musik & Podcast via topicDetails. Untuk HP Android gunakan **BitChord-v1.11.1-Edit29-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit29-TV-universal.apk**."
+          --title "BitChord v1.11.1 (Edit #30)" \
+          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Penghapusan fitur Picture-in-Picture, penghilangan teks AutoMix saat lagu video diputar agar bebas overlap, perbaikan audio Bluetooth/speaker jeber (nonaktifkan eskalasi paksa PCM_FLOAT di Bluetooth kecuali mode Float 32 dipilih manual), redesain Liquid Glass Find Your Mood dengan ping-pong berlawanan arah penuh, dan peningkatan graf kolaboratif sesi di SmartRecommender. Untuk HP Android gunakan **BitChord-v1.11.1-Edit30-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit30-TV-universal.apk**."
         gh release upload v1.11.1-custom release-apks/*.apk --clobber

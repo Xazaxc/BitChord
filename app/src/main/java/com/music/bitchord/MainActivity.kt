@@ -452,15 +452,6 @@ internal fun <T> loadedWhole(songs: List<T>, continuation: String?): List<T> =
 
 
 class MainActivity : AppCompatActivity() {
-    private var inPipMode by mutableStateOf(false)
-
-    override fun onPictureInPictureModeChanged(
-        isInPictureInPictureMode: Boolean,
-        newConfig: android.content.res.Configuration,
-    ) {
-        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        inPipMode = isInPictureInPictureMode
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -473,19 +464,6 @@ class MainActivity : AppCompatActivity() {
         MusicLink.consume(intent)
         val pendingCrash = com.music.bitchord.data.CrashLogStore.consumeLastCrash(this)
         setContent {
-            val shownVideoId by com.music.bitchord.ui.player.MusicVideoEngine.shownVideoId.collectAsStateWithLifecycle()
-            LaunchedEffect(shownVideoId) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    runCatching {
-                        setPictureInPictureParams(
-                            android.app.PictureInPictureParams.Builder()
-                                .setAspectRatio(android.util.Rational(16, 9))
-                                .setAutoEnterEnabled(shownVideoId != null)
-                                .build(),
-                        )
-                    }
-                }
-            }
             val context = LocalContext.current
             var lastCrash by remember { mutableStateOf(pendingCrash) }
             if (lastCrash != null) {
@@ -577,23 +555,6 @@ class MainActivity : AppCompatActivity() {
                         windowHeight = maxHeight,
                         appBackdrop = appBackdrop,
                     )
-                    if (inPipMode && shownVideoId != null) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            com.music.bitchord.ui.player.AndroidMusicVideo(
-                                videoId = shownVideoId!!,
-                                fit = true,
-                                onRenderedChanged = {},
-                                modifier = Modifier.fillMaxSize(),
-                                priority = 10,
-                                allowWhenPaused = true,
-                            )
-                        }
-                    }
                 }
                 }
             }
@@ -644,21 +605,6 @@ class MainActivity : AppCompatActivity() {
         PlayerDeepLink.consume(intent)
         JamInviteLink.consume(intent)
         MusicLink.consume(intent)
-    }
-
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        val videoActive = com.music.bitchord.ui.player.MusicVideoEngine.shownVideoId.value != null ||
-            com.music.bitchord.playback.SmartPlaybackController.activeVideoPipEligible
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && videoActive) {
-            runCatching {
-                enterPictureInPictureMode(
-                    android.app.PictureInPictureParams.Builder()
-                        .setAspectRatio(android.util.Rational(16, 9))
-                        .build(),
-                )
-            }
-        }
     }
 }
 

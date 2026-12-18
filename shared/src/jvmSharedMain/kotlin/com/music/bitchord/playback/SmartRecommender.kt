@@ -115,6 +115,8 @@ object SmartRecommender {
     private val skippedIds = mutableSetOf<String>()
     private val blockedArtists = mutableSetOf<String>()
     private val recentSeeds = ArrayDeque<Song>(MAX_RECENT_SEEDS)
+    /** Session collaborative graph: tracks which artists are played together in the same session. */
+    private val artistCoOccurrence = mutableMapOf<String, MutableMap<String, Double>>()
 
     /** Permanently hides an artist from Home, Top Picks, Radio & Autoplay (#28). */
     fun blockArtist(artist: String) = synchronized(sessionSignalsLock) {
@@ -183,11 +185,26 @@ object SmartRecommender {
 
     private const val MAX_RECENT_SEEDS = 8
 
-    /** Records that the listener completed or liked [song], strengthening its taste signal. */
+    /** Records that the listener completed or liked [song], strengthening its taste signal & co-occurrence graph. */
     fun recordPositivePlay(song: Song, weight: Double = 1.0) = synchronized(sessionSignalsLock) {
         likedIds += song.videoId
-        for (artist in QueueBuilder.artistSet(song.artist)) {
+        val newArtists = QueueBuilder.artistSet(song.artist)
+        for (artist in newArtists) {
             artistAffinity[artist] = min(5.0, (artistAffinity[artist] ?: 0.0) + weight)
+        }
+        // Strengthen session collaborative transitions with recently played artists
+        for (prev in recentSeeds) {
+            val prevArtists = QueueBuilder.artistSet(prev.artist)
+            for (a in prevArtists) {
+                for (b in newArtists) {
+                    if (a != b) {
+                        val mapA = artistCoOccurrence.getOrPut(a) { mutableMapOf() }
+                        mapA[b] = min(3.0, (mapA[b] ?: 0.0) + 0.35 * weight)
+                        val mapB = artistCoOccurrence.getOrPut(b) { mutableMapOf() }
+                        mapB[a] = min(3.0, (mapB[a] ?: 0.0) + 0.35 * weight)
+                    }
+                }
+            }
         }
         if (recentSeeds.none { it.videoId == song.videoId }) {
             if (recentSeeds.size >= MAX_RECENT_SEEDS) recentSeeds.removeFirst()
@@ -365,9 +382,19 @@ object SmartRecommender {
             }
         }
 
-        // Mild seed-artist familiarity boost (capped later by diversity cooldown).
+        // Mild seed-artist familiarity boost + session collaborative co-occurrence boost.
         if (candidateArtists.any { it in seedArtists }) {
             score += 0.35
+        }
+        synchronized(sessionSignalsLock) {
+            var coBoost = 0.0
+            for (seedArtist in seedArtists) {
+                val neighbors = artistCoOccurrence[seedArtist] ?: continue
+                for (candArtist in candidateArtists) {
+                    coBoost += neighbors[candArtist] ?: 0.0
+                }
+            }
+            score += min(1.2, coBoost * 0.45)
         }
 
         // Acoustic & harmonic continuity when offline/cached analysis is available.
