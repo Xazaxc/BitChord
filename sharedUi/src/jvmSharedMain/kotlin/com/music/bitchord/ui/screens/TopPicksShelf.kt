@@ -1573,7 +1573,7 @@ internal fun FindYourMoodShelf(
     onShowAll: () -> Unit,
     seed: Int = 0,
 ) {
-    val moods = remember(seed) { TopPickMood.entries.filter { it.isCoreMood }.shuffled(Random(seed)) }
+    val moods = remember(seed) { TopPickMood.entries.shuffled(Random(seed)) }
     val rows = remember(moods) { listOf(moods.filterIndexed { i, _ -> i % 2 == 0 }, moods.filterIndexed { i, _ -> i % 2 == 1 }) }
     Column(Modifier.padding(bottom = 16.dp)) {
         SectionHeader(stringResource(Res.string.find_your_mood), onShowAll = null, large = true)
@@ -1619,7 +1619,7 @@ internal fun FindYourMoodShelf(
                             MoodCompactTile(
                                 mood = mood,
                                 onClick = onClick,
-                                modifier = Modifier.width(164.dp),
+                                modifier = Modifier.width(184.dp),
                             )
                         }
                     }

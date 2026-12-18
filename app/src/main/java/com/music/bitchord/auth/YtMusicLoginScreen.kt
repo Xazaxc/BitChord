@@ -158,9 +158,10 @@ fun YtMusicLoginScreen(
         }
     }
 
-    // Silently restore an already-authorized Firebase Google account & YouTube OAuth on sign-in open
+    // Silently restore an already-authorized Firebase Google account only when no account is signed in yet
+    // (so tapping "+ Add account" lets the listener choose a different Google account).
     LaunchedEffect(mode, firebaseDelegate) {
-        if (mode != WebSessionMode.SIGN_IN || firebaseDelegate == null) return@LaunchedEffect
+        if (mode != WebSessionMode.SIGN_IN || firebaseDelegate == null || authStore.isSignedIn) return@LaunchedEffect
         val restored = firebaseDelegate.attemptAutoSignIn(context)
         if (restored != null) {
             firebaseAccount = restored

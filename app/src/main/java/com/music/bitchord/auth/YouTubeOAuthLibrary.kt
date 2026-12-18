@@ -128,7 +128,7 @@ object YouTubeOAuthLibrary {
                 .url("https://www.googleapis.com/youtube/v3/subscriptions?part=snippet&mine=true&maxResults=50")
                 .header("Authorization", "Bearer $accessToken")
                 .build()
-            val subShelfItems = Http.client.newCall(subsReq).execute().use { resp ->
+            val rawSubs = Http.client.newCall(subsReq).execute().use { resp ->
                 if (!resp.isSuccessful) emptyList()
                 else {
                     val items = json.parseToJsonElement(resp.body?.string().orEmpty())
@@ -136,18 +136,50 @@ object YouTubeOAuthLibrary {
                     items.mapNotNull { el ->
                         val snippet = el.jsonObject["snippet"]?.jsonObject ?: return@mapNotNull null
                         val title = snippet["title"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                        val desc = snippet["description"]?.jsonPrimitive?.content.orEmpty()
                         val channelId = snippet["resourceId"]?.jsonObject?.get("channelId")?.jsonPrimitive?.content
                             ?: return@mapNotNull null
                         val thumb = bestThumb(snippet["thumbnails"]?.jsonObject)
-                        ShelfItem(
-                            title = title,
-                            subtitle = "Channel",
-                            thumbnailUrl = thumb,
-                            videoId = null,
-                            browseId = channelId,
-                        )
+                        Triple(channelId, title to desc, thumb)
                     }
                 }
+            }
+            val musicChannelIds = if (rawSubs.isNotEmpty()) {
+                val idsParam = rawSubs.map { it.first }.distinct().take(50).joinToString(",")
+                val chReq = Request.Builder()
+                    .url("https://www.googleapis.com/youtube/v3/channels?part=topicDetails&id=$idsParam")
+                    .header("Authorization", "Bearer $accessToken")
+                    .build()
+                Http.client.newCall(chReq).execute().use { resp ->
+                    if (!resp.isSuccessful) emptySet()
+                    else {
+                        val chItems = json.parseToJsonElement(resp.body?.string().orEmpty())
+                            .jsonObject["items"]?.jsonArray.orEmpty()
+                        chItems.mapNotNull { el ->
+                            val obj = el.jsonObject
+                            val id = obj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                            val topics = obj["topicDetails"]?.jsonObject?.get("topicCategories")?.jsonArray
+                                ?.mapNotNull { it.jsonPrimitive.content }
+                                .orEmpty()
+                            if (topics.any { it.contains("Music", ignoreCase = true) || it.contains("Podcast", ignoreCase = true) }) {
+                                id
+                            } else null
+                        }.toSet()
+                    }
+                }
+            } else emptySet()
+
+            val subShelfItems = rawSubs.mapNotNull { (channelId, titleDesc, thumb) ->
+                val (title, desc) = titleDesc
+                val isMusicOrPodcast = channelId in musicChannelIds || isMusicOrPodcastChannel(title, desc)
+                if (!isMusicOrPodcast) return@mapNotNull null
+                ShelfItem(
+                    title = title,
+                    subtitle = "Music / Podcast",
+                    thumbnailUrl = thumb,
+                    videoId = null,
+                    browseId = channelId,
+                )
             }
 
             val shelves = buildList {
@@ -198,6 +230,20 @@ object YouTubeOAuthLibrary {
             combined.contains("vevo") ||
             combined.contains("lyrics") ||
             combined.contains("lirik")
+    }
+
+    private fun isMusicOrPodcastChannel(title: String, description: String): Boolean {
+        val combined = "$title $description".lowercase()
+        return combined.contains("music") ||
+            combined.contains("musik") ||
+            combined.contains("podcast") ||
+            combined.contains("vevo") ||
+            combined.contains("records") ||
+            combined.contains("band") ||
+            combined.contains("orchestra") ||
+            combined.contains(" - topic") ||
+            combined.contains("tiny desk") ||
+            combined.contains("radio")
     }
 
     private fun bestThumb(thumbs: JsonObject?): String? = thumbs?.let {

@@ -4115,8 +4115,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _activeAccountId.value = accountId
         _activeProfileId.value = profile.profileId
         authStore.cookie = updated.cookie
-        Innertube.cookie = updated.cookie
+        Innertube.cookie = updated.cookie.ifBlank { null }
         Innertube.selectChannel(profile.pageId, profile.dataSyncId, profile.authUser)
+        if (accountId.startsWith("firebase:") || updated.cookie.isBlank()) {
+            authStore.setFirebaseGoogleAccount(
+                uid = accountId.removePrefix("firebase:"),
+                email = source.email.ifBlank { profile.handle },
+                displayName = profile.name,
+            )
+            authStore.youtubeOAuthToken = null
+        }
+        _account.value = Account(
+            name = profile.name,
+            email = source.email.ifBlank { profile.handle },
+            thumbnailUrl = profile.avatar,
+        )
         _selectedChannelKey.value = profile.profileId
         _selectedChannelName.value = profile.name
         StreamResolver.onSessionChanged()

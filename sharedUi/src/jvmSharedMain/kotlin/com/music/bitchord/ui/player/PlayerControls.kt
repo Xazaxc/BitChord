@@ -457,7 +457,10 @@ private fun NerdStatsLines(song: Song) {
             blurRadius = 4f,
         ),
     )
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+    ) {
         nerdStats?.describe()?.let { stats ->
             Text(
                 text = stats,

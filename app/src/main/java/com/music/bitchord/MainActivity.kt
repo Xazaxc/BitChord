@@ -474,24 +474,6 @@ class MainActivity : AppCompatActivity() {
         val pendingCrash = com.music.bitchord.data.CrashLogStore.consumeLastCrash(this)
         setContent {
             val shownVideoId by com.music.bitchord.ui.player.MusicVideoEngine.shownVideoId.collectAsStateWithLifecycle()
-            if (inPipMode && shownVideoId != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    com.music.bitchord.ui.player.AndroidMusicVideo(
-                        videoId = shownVideoId!!,
-                        fit = true,
-                        onRenderedChanged = {},
-                        modifier = Modifier.fillMaxSize(),
-                        priority = 10,
-                        allowWhenPaused = true,
-                    )
-                }
-                return@setContent
-            }
             LaunchedEffect(shownVideoId) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     runCatching {
@@ -595,6 +577,23 @@ class MainActivity : AppCompatActivity() {
                         windowHeight = maxHeight,
                         appBackdrop = appBackdrop,
                     )
+                    if (inPipMode && shownVideoId != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            com.music.bitchord.ui.player.AndroidMusicVideo(
+                                videoId = shownVideoId!!,
+                                fit = true,
+                                onRenderedChanged = {},
+                                modifier = Modifier.fillMaxSize(),
+                                priority = 10,
+                                allowWhenPaused = true,
+                            )
+                        }
+                    }
                 }
                 }
             }
