@@ -115,6 +115,9 @@ fun YtMusicLoginScreen(
 
     var webView by remember { mutableStateOf<WebView?>(null) }
     var onMusicOrigin by remember { mutableStateOf(false) }
+    var showWebView by remember(mode, firebaseDelegate) {
+        mutableStateOf(mode != WebSessionMode.SIGN_IN || firebaseDelegate == null)
+    }
     var firebaseAccount by remember(firebaseDelegate) {
         mutableStateOf(firebaseDelegate?.currentAccount())
     }
@@ -250,6 +253,117 @@ fun YtMusicLoginScreen(
             )
         }
 
+        if (!showWebView && mode == WebSessionMode.SIGN_IN && firebaseDelegate != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .background(BannerSurfaceColor)
+                    .padding(horizontal = 24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    BasicText(
+                        text = if (firebaseAccount != null) "Akun Google Siap" else "Masuk ke BitChord",
+                        style = TextStyle(
+                            color = BannerTitleColor,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                    )
+                    BasicText(
+                        text = firebaseAccount?.email
+                            ?: "Gunakan akun Google langsung lewat Firebase tanpa perlu dialihkan ke browser.",
+                        style = TextStyle(
+                            color = BannerSubtitleColor,
+                            fontSize = 14.sp,
+                        ),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    val primaryShape = RoundedCornerShape(24.dp)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(primaryShape)
+                            .background(Color(0xFFFA2D48))
+                            .clickable(
+                                enabled = !verifyingGoogle,
+                                role = Role.Button,
+                                onClick = {
+                                    if (verifyingGoogle) return@clickable
+                                    firebaseError = null
+                                    verifyingGoogle = true
+                                    scope.launch {
+                                        try {
+                                            when (val result = firebaseDelegate.signInWithGoogle(context)) {
+                                                is FirebaseGoogleSignInResult.Success -> {
+                                                    firebaseAccount = result.account
+                                                    authStore.setFirebaseGoogleAccount(
+                                                        result.account.uid,
+                                                        result.account.email,
+                                                        result.account.displayName,
+                                                    )
+                                                    currentOnPageReady(true)
+                                                }
+                                                FirebaseGoogleSignInResult.Cancelled -> Unit
+                                                is FirebaseGoogleSignInResult.Error -> {
+                                                    firebaseError = result.message
+                                                }
+                                            }
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            firebaseError = e.localizedMessage ?: "Gagal verifikasi akun Google"
+                                        } finally {
+                                            verifyingGoogle = false
+                                        }
+                                    }
+                                },
+                            )
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                    ) {
+                        BasicText(
+                            text = when {
+                                verifyingGoogle -> "Memverifikasi…"
+                                firebaseAccount != null -> "Ganti Akun Google (Firebase)"
+                                else -> "Masuk dengan Google (Firebase)"
+                            },
+                            style = TextStyle(
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        )
+                    }
+                    val secondaryShape = RoundedCornerShape(24.dp)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                            .clip(secondaryShape)
+                            .background(BannerButtonFillColor)
+                            .border(1.dp, BannerButtonBorderColor, secondaryShape)
+                            .clickable(role = Role.Button) { showWebView = true }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        BasicText(
+                            text = "Hubungkan YouTube Music (WebView Opsional)",
+                            style = TextStyle(
+                                color = BannerTitleColor,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        )
+                    }
+                }
+            }
+        } else {
         AndroidView(
             modifier = Modifier
                 .fillMaxWidth()
@@ -290,6 +404,7 @@ fun YtMusicLoginScreen(
                 }
             },
         )
+        }
     }
 }
 

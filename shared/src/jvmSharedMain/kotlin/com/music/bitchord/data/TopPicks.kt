@@ -549,6 +549,7 @@ object TopPicks {
             }
         }
         return scores.entries
+            .filterNot { com.music.bitchord.playback.SmartRecommender.isArtistBlocked(it.value.first) }
             .sortedByDescending { it.value.second }
             .map { ArtistRef(name = it.value.first, browseId = it.key) }
     }

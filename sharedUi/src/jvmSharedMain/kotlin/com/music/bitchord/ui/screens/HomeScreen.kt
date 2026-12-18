@@ -280,17 +280,20 @@ fun HomeScreen(
                     MessageState(state.message, actionLabel = stringResource(Res.string.retry), onAction = onRetry)
                 }
                 is UiState.Success -> {
+                    var showAllHomeShelves by rememberSaveable { mutableStateOf(false) }
                     if (recentlyPlayedLoading && !chipFeed) {
                         recentlyPlayedSkeleton()
                     }
                     if (chipFeed && state.data.isEmpty()) {
                         item { MessageState(stringResource(Res.string.home_chip_empty)) }
                     }
-                    // A chip's feed is YouTube's category page: the page's own
-                    // rows step aside, and the listener's Home order is not
-                    // imposed on shelves it was never arranged for.
+                    val visibleShelves = if (chipFeed || showAllHomeShelves || state.data.size <= 6) {
+                        state.data
+                    } else {
+                        state.data.take(6)
+                    }
                     homeRows(
-                        shelves = state.data,
+                        shelves = visibleShelves,
                         layout = if (chipFeed) HomeLayout.Default else homeLayout,
                         topPicks = topPicks,
                         topPicksLoading = topPicksLoading,
@@ -307,6 +310,22 @@ fun HomeScreen(
                         // A chip's feed is YouTube's page, not the listener's Home.
                         speedDialGrid = speedDialOn && !chipFeed,
                     )
+                    if (!chipFeed && !showAllHomeShelves && state.data.size > 6) {
+                        item(key = "home-show-more") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = PAGE_GUTTER, vertical = 12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                HomeChipItem(
+                                    title = "Tampilkan semua (${state.data.size})",
+                                    selected = false,
+                                    onClick = { showAllHomeShelves = true },
+                                )
+                            }
+                        }
+                    }
                     if (loadingMore) feedMoreSkeleton()
                 }
             }
@@ -390,7 +409,7 @@ private fun HomeChipItem(title: String, selected: Boolean, onClick: () -> Unit) 
     }
 }
 
-private val ChipShape = RoundedCornerShape(8.dp)
+private val ChipShape = RoundedCornerShape(18.dp)
 private val CHIP_SPACING = 8.dp
 /** The unselected chip's fill: the page's ink, faint enough to sit on the backdrop. */
 private const val CHIP_FILL_ALPHA = 0.1f

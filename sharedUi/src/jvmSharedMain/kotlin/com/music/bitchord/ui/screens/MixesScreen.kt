@@ -91,6 +91,7 @@ fun MixesScreen(
     onItemLongPress: ((ShelfItem) -> Unit)? = null,
 ) {
     val sections = remember(state) { (state as? UiState.Success)?.data?.let(::groupMixes) }
+    var selectedRadioTab by remember { mutableStateOf("Semua") }
     PullToRefresh(
         refreshing = refreshing,
         onRefresh = onRefresh,
@@ -134,7 +135,42 @@ fun MixesScreen(
                     if (sections == null || sections.isEmpty) {
                         item(key = "empty") { MessageState(stringResource(Res.string.mixes_none)) }
                     } else {
-                        if (sections.smart.isNotEmpty()) {
+                        val filterTabs = remember(sections) {
+                            buildList {
+                                add("Semua")
+                                if (sections.smart.isNotEmpty()) add("Smart Radio")
+                                if (sections.stations.isNotEmpty()) add("Stations")
+                                if (sections.yours.isNotEmpty()) add("Your Mixes")
+                                sections.moods.forEach { add(it.name) }
+                            }
+                        }
+                        item(key = "radio-filter-chips") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                            ) {
+                                items(filterTabs, key = { it }) { tab ->
+                                    val active = selectedRadioTab == tab
+                                    val ink = MaterialTheme.colorScheme.onSurface
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(if (active) ink else ink.copy(alpha = 0.08f))
+                                            .clickable { selectedRadioTab = tab }
+                                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                                    ) {
+                                        Text(
+                                            text = tab,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (active) MaterialTheme.colorScheme.surface else ink,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if ((selectedRadioTab == "Semua" || selectedRadioTab == "Smart Radio") && sections.smart.isNotEmpty()) {
                             item(key = "smart") {
                                 FeatureCarousel(
                                     title = "Daily Mixes & Smart Radio",
@@ -144,12 +180,12 @@ fun MixesScreen(
                                 )
                             }
                         }
-                        if (sections.stations.isNotEmpty()) {
+                        if ((selectedRadioTab == "Semua" || selectedRadioTab == "Stations") && sections.stations.isNotEmpty()) {
                             item(key = "stations") {
                                 StationGrid(sections.stations, onItemClick, onItemLongPress)
                             }
                         }
-                        if (sections.yours.isNotEmpty()) {
+                        if ((selectedRadioTab == "Semua" || selectedRadioTab == "Your Mixes") && sections.yours.isNotEmpty()) {
                             item(key = "yours") {
                                 FeatureCarousel(
                                     title = stringResource(Res.string.mixes_yours),
@@ -159,9 +195,11 @@ fun MixesScreen(
                                 )
                             }
                         }
-                        // A shelf per mood, its Supermix first — Home's own shelf,
-                        // so these rows read exactly like the feed's.
-                        sections.moods.forEach { mood ->
+                        val visibleMoods = when (selectedRadioTab) {
+                            "Semua" -> sections.moods.take(2)
+                            else -> sections.moods.filter { it.name == selectedRadioTab }
+                        }
+                        visibleMoods.forEach { mood ->
                             item(key = "mood:${mood.key}") {
                                 Shelf(
                                     shelf = HomeShelf(title = mood.name, items = mood.items),
