@@ -88,9 +88,9 @@ data class SourceConfig(
     val activeQuality: AddonQualityOption?
         get() = qualityOptions.firstOrNull { it.value == pickedQuality } ?: qualityOptions.firstOrNull()
 
-    /** Whether this source is shut out right now because it needs an output that isn't connected. */
+    /** Allow addons to stream & search on any output route rather than shutting them out on non-DAC speakers. */
     val awaitsLosslessOutput: Boolean
-        get() = checkValidLossless && !LosslessOutput.capable
+        get() = false
 
     /**
      * Whether this is an addon known to be out of date: its manifest doesn't
