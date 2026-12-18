@@ -224,7 +224,7 @@ internal fun videoQualityLabel(height: Int): String = when {
 
 /** Whether [song]'s picture can be shown here — a music video, on a platform that plays one. */
 internal fun showsMusicVideo(song: Song): Boolean =
-    song.isVideo && PlayerPlatform.host.musicVideoSupported &&
+    (song.isVideo || song.isPodcast) && PlayerPlatform.host.musicVideoSupported &&
         PlayerPlatform.host.showsMusicVideoPicture(song.videoId)
 
 /** @see PlayerHost.MusicVideo */

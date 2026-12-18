@@ -694,7 +694,18 @@ object YtMusicRepository {
      */
     suspend fun radio(videoId: String, preferVideo: Boolean = false): Result<List<Song>> =
         call("radio:$videoId:$preferVideo") {
-            InnertubeParser.parseWatchQueue(Innertube.next(videoId), preferVideo = preferVideo)
+            val raw = InnertubeParser.parseWatchQueue(Innertube.next(videoId), preferVideo = preferVideo)
+            if (raw.size <= 2) return@call raw
+            val seed = raw.firstOrNull { it.videoId == videoId } ?: raw.first()
+            val rest = raw.filter { it.videoId != seed.videoId }
+            val ranked = com.music.bitchord.playback.SmartRecommender.rankAndSelect(
+                seedSong = seed,
+                candidates = rest,
+                existing = listOf(seed),
+                signals = com.music.bitchord.playback.SmartRecommender.snapshotSignals(),
+                limit = rest.size,
+            )
+            listOf(seed) + ranked
         }
 
     /**

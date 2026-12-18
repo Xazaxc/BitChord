@@ -128,7 +128,7 @@ object AutomixModels {
                 AppSettings.smartFadeEnabled.collect { on ->
                     // Switching Automix on is the user asking for it now, so a
                     // recent failure does not hold this attempt back.
-                    if (on && !wanted().all(::isPresent)) request(AUTOMIX, force = true)
+                    if (on && !AUTOMIX.all(::isPresent)) request(AUTOMIX, force = true)
                 }
             }
         }
@@ -138,11 +138,20 @@ object AutomixModels {
         for (model in AUTOMIX) {
             val dest = fileFor(model) ?: continue
             if (isPresent(model)) continue
+            val tmp = File(dest.parentFile, "${model.fileName}.unpack")
             runCatching {
                 context.assets.open(model.fileName).use { input ->
-                    dest.outputStream().use { output -> input.copyTo(output) }
+                    tmp.outputStream().use { output -> input.copyTo(output) }
                 }
-                Log.i(TAG, "Unpacked bundled Automix model: ${model.fileName}")
+                if (tmp.length() == model.bytes) {
+                    if (dest.exists()) dest.delete()
+                    tmp.renameTo(dest)
+                    Log.i(TAG, "Unpacked bundled Automix model: ${model.fileName}")
+                } else {
+                    tmp.delete()
+                }
+            }.onFailure {
+                runCatching { tmp.delete() }
             }
         }
     }
@@ -206,7 +215,7 @@ object AutomixModels {
 
     /** The state for what is on disk now, with nothing fetching. */
     private fun settle() {
-        _state.value = if (wanted().all(::isPresent)) State.Ready else State.Missing
+        _state.value = if (AUTOMIX.all(::isPresent)) State.Ready else State.Missing
     }
 
     private fun fileFor(model: Model): File? = filesDir?.let { File(it, model.fileName) }

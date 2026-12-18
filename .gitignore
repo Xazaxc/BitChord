@@ -53,3 +53,5 @@ AGENTS.md
 
 release.keystore
 keystore.properties
+
+app/google-services.json

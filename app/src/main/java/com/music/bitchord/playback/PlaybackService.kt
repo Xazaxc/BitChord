@@ -5013,7 +5013,8 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         if (newSong != null) {
-            SmartPlaybackController.activeVideoPipEligible = newSong.isPodcast || newSong.isVideo
+            // Only allow PiP when a real video surface is actively rendered; reset on track switch.
+            SmartPlaybackController.activeVideoPipEligible = false
             if (newSong.isPodcast) {
                 val resumeMs = PodcastStateStore.getResumePositionMs(newSong.videoId)
                 if (resumeMs != null && resumeMs > 5_000L && exoPlayer.currentPosition < 5_000L) {

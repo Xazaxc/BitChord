@@ -157,8 +157,22 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
     override val musicVideoSupported: Boolean get() = true
 
     @Composable
-    override fun MusicVideo(videoId: String, fit: Boolean, onRenderedChanged: (Boolean) -> Unit, modifier: Modifier) =
-        AndroidMusicVideo(videoId, fit, onRenderedChanged, modifier)
+    override fun MusicVideo(videoId: String, fit: Boolean, onRenderedChanged: (Boolean) -> Unit, modifier: Modifier) {
+        androidx.compose.runtime.DisposableEffect(videoId) {
+            onDispose {
+                com.music.bitchord.playback.SmartPlaybackController.activeVideoPipEligible = false
+            }
+        }
+        AndroidMusicVideo(
+            videoId = videoId,
+            fit = fit,
+            onRenderedChanged = { rendered ->
+                com.music.bitchord.playback.SmartPlaybackController.activeVideoPipEligible = rendered
+                onRenderedChanged(rendered)
+            },
+            modifier = modifier,
+        )
+    }
 
     override fun showsMusicVideoPicture(videoId: String): Boolean = MusicOnlyPlayback.showsPicture(videoId)
 
