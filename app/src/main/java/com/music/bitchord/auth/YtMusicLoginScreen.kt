@@ -111,6 +111,8 @@ fun YtMusicLoginScreen(
     onPageReady: (Boolean) -> Unit = {},
     /** For a host that needs the WebView set up differently — the TV app, for its remote. */
     configureWebView: (WebView) -> Unit = {},
+    /** Called when pure native Firebase + OAuth sign-in succeeds (zero WebView). */
+    onFirebaseSignedIn: (uid: String, email: String, displayName: String?, oauthToken: String?) -> Unit = { _, _, _, _ -> },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -143,6 +145,9 @@ fun YtMusicLoginScreen(
                     YouTubeOAuthLibrary.fetchSummary(token)
                         .onSuccess { librarySummary = it }
                         .onFailure { firebaseError = it.localizedMessage }
+                    firebaseAccount?.let { acc ->
+                        currentOnFirebaseSignedIn(acc.uid, acc.email, acc.displayName, token)
+                    }
                 }
             }
         }
@@ -151,6 +156,7 @@ fun YtMusicLoginScreen(
     val currentOnCaptured by rememberUpdatedState(onCaptured)
     val currentOnUnavailable by rememberUpdatedState(onCaptureUnavailable)
     val currentOnPageReady by rememberUpdatedState(onPageReady)
+    val currentOnFirebaseSignedIn by rememberUpdatedState(onFirebaseSignedIn)
 
     // Silently restore an already-authorized Firebase Google account & YouTube OAuth on sign-in open
     LaunchedEffect(mode, firebaseDelegate) {
@@ -254,12 +260,24 @@ fun YtMusicLoginScreen(
                                                             YouTubeOAuthLibrary.fetchSummary(yt.accessToken)
                                                                 .onSuccess { librarySummary = it }
                                                                 .onFailure { firebaseError = it.localizedMessage }
+                                                            currentOnFirebaseSignedIn(
+                                                                result.account.uid,
+                                                                result.account.email,
+                                                                result.account.displayName,
+                                                                yt.accessToken,
+                                                            )
                                                         }
                                                         is YouTubeOAuthOutcome.NeedsConsent -> {
                                                             consentLauncher.launch(IntentSenderRequest.Builder(yt.intentSender).build())
                                                         }
                                                         is YouTubeOAuthOutcome.Error -> {
                                                             firebaseError = yt.message
+                                                            currentOnFirebaseSignedIn(
+                                                                result.account.uid,
+                                                                result.account.email,
+                                                                result.account.displayName,
+                                                                authStore.youtubeOAuthToken,
+                                                            )
                                                         }
                                                     }
                                                 }
@@ -313,18 +331,26 @@ fun YtMusicLoginScreen(
                                                 YouTubeOAuthLibrary.fetchSummary(yt.accessToken)
                                                     .onSuccess { librarySummary = it }
                                                     .onFailure { firebaseError = it.localizedMessage }
+                                                firebaseAccount?.let { acc ->
+                                                    currentOnFirebaseSignedIn(acc.uid, acc.email, acc.displayName, yt.accessToken)
+                                                }
                                             }
                                             is YouTubeOAuthOutcome.NeedsConsent -> {
                                                 consentLauncher.launch(IntentSenderRequest.Builder(yt.intentSender).build())
                                             }
-                                            is YouTubeOAuthOutcome.Error -> firebaseError = yt.message
+                                            is YouTubeOAuthOutcome.Error -> {
+                                                firebaseError = yt.message
+                                                firebaseAccount?.let { acc ->
+                                                    currentOnFirebaseSignedIn(acc.uid, acc.email, acc.displayName, authStore.youtubeOAuthToken)
+                                                }
+                                            }
                                         }
                                     }
                                 }
                                 .padding(horizontal = 16.dp, vertical = 10.dp),
                         ) {
                             BasicText(
-                                text = "Sinkronkan Library Google Music (OAuth)",
+                                text = "Lanjutkan & Sinkronkan Akun",
                                 style = TextStyle(
                                     color = BannerTitleColor,
                                     fontSize = 13.sp,

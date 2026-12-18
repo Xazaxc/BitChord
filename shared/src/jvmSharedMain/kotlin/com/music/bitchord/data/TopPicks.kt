@@ -680,35 +680,50 @@ object TopPicks {
      */
     private suspend fun moodQueue(pick: TopPick): Result<List<Song>> = coroutineScope {
         val mood = pick.mood ?: return@coroutineScope Result.failure(IllegalStateException("mood card without a mood"))
-        val shelves = YtMusicRepository.moodGenreShelves(TopPickMood.CATEGORY_BROWSE_ID, mood.params)
-            .getOrElse { return@coroutineScope Result.failure(it) }
+        val shelves = YtMusicRepository.moodGenreShelves(TopPickMood.CATEGORY_BROWSE_ID, mood.params).getOrNull().orEmpty()
         val playlists = { shelf: HomeShelf -> shelf.items.filter { it.browseId?.startsWith("VL") == true } }
         val candidates = shelves.filter { playlists(it).isNotEmpty() }
-        val score = { shelf: HomeShelf ->
-            val title = shelf.title.lowercase(Locale.ROOT)
-            2 * mood.shelfWords.count { it in title } + pick.hints.count { it.isNotBlank() && it in title }
-        }
-        val best = candidates.maxOfOrNull(score)
-            ?: return@coroutineScope Result.failure(IllegalStateException("no playlists for $mood"))
-        // With no scene in common, any shelf of the mood will do.
-        val shelf = candidates.filter { score(it) == best }.random()
-        val chosen = playlists(shelf).take(6).shuffled().take(MOOD_PLAYLISTS)
-        val songs = chosen.map { item ->
-            async {
-                val playlistId = item.browseId!!.removePrefix("VL")
-                // As a watch queue, so YouTube hands over each official video's
-                // song version directly; the playlist page only lists videos.
-                YtMusicRepository.playlistAsAudio(playlistId).getOrNull()?.takeIf { it.isNotEmpty() }
-                    ?: YtMusicRepository.browseSongs(item.browseId!!).getOrNull()?.songs.orEmpty()
+        val songs = if (candidates.isNotEmpty()) {
+            val score = { shelf: HomeShelf ->
+                val title = shelf.title.lowercase(Locale.ROOT)
+                2 * mood.shelfWords.count { it in title } + pick.hints.count { it.isNotBlank() && it in title }
             }
-        }.awaitAll().flatten()
-            // A row YouTube couldn't pair stays the video, and plays as one;
-            // the player menu's version switch turns it into the song.
-            .distinctBy { it.videoId }
-            .shuffled()
-            .take(MOOD_QUEUE)
-        if (songs.isEmpty()) Result.failure(IllegalStateException("$mood playlists were empty"))
-        else Result.success(songs)
+            val best = candidates.maxOfOrNull(score) ?: 0
+            val shelf = candidates.filter { score(it) == best }.random()
+            val chosen = playlists(shelf).take(6).shuffled().take(MOOD_PLAYLISTS)
+            chosen.map { item ->
+                async {
+                    val playlistId = item.browseId!!.removePrefix("VL")
+                    YtMusicRepository.playlistAsAudio(playlistId).getOrNull()?.takeIf { it.isNotEmpty() }
+                        ?: YtMusicRepository.browseSongs(item.browseId!!).getOrNull()?.songs.orEmpty()
+                }
+            }.awaitAll().flatten()
+                .distinctBy { it.videoId }
+                .shuffled()
+                .take(MOOD_QUEUE)
+        } else {
+            emptyList()
+        }
+        val finalSongs = if (songs.isNotEmpty()) {
+            songs
+        } else {
+            val keyword = mood.shelfWords.firstOrNull() ?: mood.name.lowercase(Locale.ROOT).replace('_', ' ')
+            YtMusicRepository.search("$keyword music mix", com.music.bitchord.data.model.SearchFilter.SONGS)
+                .getOrNull()
+                ?.mapNotNull {
+                    when (it) {
+                        is com.music.bitchord.data.model.SearchResult.TopTrack -> it.song
+                        is com.music.bitchord.data.model.SearchResult.Track -> it.song
+                        is com.music.bitchord.data.model.SearchResult.Browse -> null
+                    }
+                }
+                ?.distinctBy { it.videoId }
+                ?.shuffled()
+                ?.take(MOOD_QUEUE)
+                .orEmpty()
+        }
+        if (finalSongs.isEmpty()) Result.failure(IllegalStateException("$mood playlists were empty"))
+        else Result.success(finalSongs)
     }
 
     private const val MOOD_PLAYLISTS = 3

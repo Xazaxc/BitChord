@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -1584,17 +1586,19 @@ internal fun FindYourMoodShelf(
                     val rowState = rememberLazyListState(
                         initialFirstVisibleItemIndex = if (rowIndex == 1) (rowMoods.size / 2).coerceAtLeast(0) else 0,
                     )
+                    var lastTouchAt by remember { mutableStateOf(0L) }
                     LaunchedEffect(rowState, rowIndex, rowMoods.size) {
                         var direction = if (rowIndex == 0) 1f else -1f
                         while (true) {
                             kotlinx.coroutines.delay(16L)
-                            if (!rowState.isScrollInProgress) {
+                            val now = System.currentTimeMillis()
+                            if (!rowState.isScrollInProgress && now - lastTouchAt > 1200L) {
                                 if (direction > 0f && !rowState.canScrollForward) {
                                     direction = -1f
                                 } else if (direction < 0f && !rowState.canScrollBackward) {
                                     direction = 1f
                                 }
-                                rowState.scrollBy(direction * 0.9f)
+                                rowState.scrollBy(direction * 0.7f)
                             }
                         }
                     }
@@ -1602,6 +1606,14 @@ internal fun FindYourMoodShelf(
                         state = rowState,
                         contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.pointerInput(rowState) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent(PointerEventPass.Initial)
+                                    lastTouchAt = System.currentTimeMillis()
+                                }
+                            }
+                        },
                     ) {
                         items(rowMoods, key = { it.name }) { mood ->
                             MoodCompactTile(
@@ -1669,7 +1681,7 @@ private fun MoodCompactTile(
                 .size(42.dp)
                 .clip(RoundedCornerShape(10.dp)),
         ) {
-            MoodArt(mood, mood.style(), Modifier.fillMaxSize(), square = true, still = true)
+            MoodArt(mood, mood.style(), Modifier.fillMaxSize(), square = true, still = false)
         }
         Spacer(Modifier.width(10.dp))
         Text(
@@ -1699,7 +1711,7 @@ private fun MoodTile(mood: TopPickMood, onClick: (TopPickMood, String) -> Unit, 
             // page under the glass bars redrawing — and the bars' blur with
             // it — for as long as the shelf was in view; the motion is Top
             // Picks' own, one card at a time.
-            MoodArt(mood, mood.style(), Modifier.fillMaxSize(), square = true, still = true)
+            MoodArt(mood, mood.style(), Modifier.fillMaxSize(), square = true, still = false)
             Icon(
                 painter = painterResource(Res.drawable.ic_logo),
                 contentDescription = null,

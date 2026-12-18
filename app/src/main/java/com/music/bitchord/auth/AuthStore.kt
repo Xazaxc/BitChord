@@ -110,7 +110,7 @@ class AuthStore(context: Context) {
     }
 
     val isSignedIn: Boolean
-        get() = activeSession?.cookie?.let { hasApiSid(it) } == true
+        get() = activeSession?.cookie?.let { hasApiSid(it) } == true || !firebaseUid.isNullOrBlank()
 
     /**
      * Verified Google account identity from Firebase Authentication (Jetpack

@@ -6007,6 +6007,14 @@ private fun BitChordApp(
                             confirmingProfile = false
                             captureFailed = true
                         },
+                        onFirebaseSignedIn = { uid, email, displayName, oauthToken ->
+                            viewModel.onFirebaseSession(uid, email, displayName, oauthToken)
+                            webSession = null
+                            if (mode == WebSessionMode.SIGN_IN) {
+                                navigator.clear()
+                                selectedTab = TAB_LIBRARY
+                            }
+                        },
                         onCaptured = { session ->
                             viewModel.onWebSession(session, mode) { accepted ->
                                 confirmingProfile = false

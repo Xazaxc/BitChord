@@ -569,18 +569,18 @@ object SmartRecommender {
             shelf.copy(items = rankedItems) to shelfScore
         }
         val sorted = scoredShelves.sortedByDescending { it.second }.map { it.first }
-        // Consolidate thin shelves (< 4 items) into a unified curated shelf so Home stays compact without a "Show all" button.
+        // Keep Home ultra-compact: keep top 3 rich shelves and consolidate the rest into "Pilihan Untukmu".
         val rich = mutableListOf<HomeShelf>()
         val mergedItems = mutableListOf<ShelfItem>()
         for (shelf in sorted) {
-            if (shelf.items.size < 4 && rich.size >= 2) {
+            if (shelf.items.size < 4 || rich.size >= 3) {
                 mergedItems += shelf.items
             } else {
                 rich += shelf
             }
         }
         if (mergedItems.isNotEmpty()) {
-            val deduped = mergedItems.distinctBy { it.videoId ?: it.browseId ?: it.title }.take(14)
+            val deduped = mergedItems.distinctBy { it.videoId ?: it.browseId ?: it.title }.take(16)
             rich += HomeShelf(title = "Pilihan Untukmu", items = deduped)
         }
         return rich

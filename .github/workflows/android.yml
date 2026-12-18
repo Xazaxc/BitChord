@@ -83,15 +83,15 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         mkdir -p release-apks
-        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit24-HP-universal.apk
-        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit24-HP-arm64.apk
-        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit24-TV-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit25-HP-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit25-HP-arm64.apk
+        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit25-TV-universal.apk
         for old in $(gh release view v1.11.1-custom --json assets -q '.assets[].name'); do
           case "$old" in
             *.apk) gh release delete-asset v1.11.1-custom "$old" --yes || true ;;
           esac
         done
         gh release edit v1.11.1-custom \
-          --title "BitChord v1.11.1 (Edit #24)" \
-          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Perbaikan Picture-in-Picture video saat aktivitas paused, redesign total Sign-In native Google Firebase + YouTube OAuth tanpa WebView, animasi marquee bolak-balik berlawanan arah di Find Your Mood, penghapusan tombol Tampilkan Semua di Home, perombakan tab Radio tanpa tab Semua, dan peningkatan ranking Pencarian BitChord. Untuk HP Android gunakan **BitChord-v1.11.1-Edit24-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit24-TV-universal.apk**."
+          --title "BitChord v1.11.1 (Edit #25)" \
+          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Sinkronisasi penuh sesi login Firebase + OAuth ke MainViewModel & profil aplikasi, auto-restore pengaturan dari Google Drive backup saat menghubungkan akun, perbaikan klik & fallback pencarian pada Find Your Mood agar selalu memutar lagu, efek MoodArt tetap aktif di landscape, dan Home makin ringkas (maks 3 rak utama + Pilihan Untukmu). Untuk HP Android gunakan **BitChord-v1.11.1-Edit25-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit25-TV-universal.apk**."
         gh release upload v1.11.1-custom release-apks/*.apk --clobber

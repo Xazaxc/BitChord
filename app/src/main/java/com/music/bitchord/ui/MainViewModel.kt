@@ -3912,6 +3912,64 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Completes sign-in from native Firebase Authentication + YouTube OAuth without
+     * opening any WebView/website, updating UI state, account profile, and library.
+     */
+    fun onFirebaseSession(
+        uid: String,
+        email: String,
+        displayName: String?,
+        oauthToken: String?,
+    ) {
+        viewModelScope.launch {
+            authStore.setFirebaseGoogleAccount(uid, email, displayName)
+            if (!oauthToken.isNullOrBlank()) {
+                authStore.youtubeOAuthToken = oauthToken
+            }
+            val accountId = authStore.sessions.firstOrNull {
+                it.email.equals(email, ignoreCase = true)
+            }?.accountId ?: "firebase:$uid"
+            val previous = authStore.sessions.firstOrNull { it.accountId == accountId }
+            val resolvedName = displayName?.takeIf { it.isNotBlank() } ?: email.substringBefore('@')
+            val profileId = previous?.activeProfileId ?: "firebase:$uid"
+            val profile = YouTubeProfile(
+                profileId = profileId,
+                name = resolvedName,
+                handle = email,
+                avatar = previous?.profiles?.firstOrNull()?.avatar,
+                pageId = previous?.profiles?.firstOrNull()?.pageId,
+                dataSyncId = previous?.profiles?.firstOrNull()?.dataSyncId,
+                authUser = previous?.profiles?.firstOrNull()?.authUser,
+                isBrandAccount = false,
+            )
+            val stored = GoogleAccountSession(
+                accountId = accountId,
+                cookie = previous?.cookie.orEmpty(),
+                name = resolvedName,
+                email = email,
+                profiles = (previous?.profiles.orEmpty().filterNot { it.profileId == profileId } + profile),
+                activeProfileId = profileId,
+            )
+            authStore.upsertSession(stored)
+            _googleAccounts.value = authStore.sessions
+            _activeAccountId.value = accountId
+            _activeProfileId.value = profileId
+            _selectedChannelKey.value = profileId
+            _selectedChannelName.value = resolvedName
+            _account.value = Account(
+                name = resolvedName,
+                email = email,
+                thumbnailUrl = profile.avatar,
+            )
+            _signedIn.value = true
+            reloadForAccount()
+            if (!oauthToken.isNullOrBlank()) {
+                com.music.bitchord.auth.YouTubeOAuthLibrary.fetchSummary(oauthToken)
+            }
+        }
+    }
+
     /** Put request signing back exactly as it was after a rejected candidate. */
     private fun restoreActiveSession(accountId: String?, selectedProfileId: String?) {
         val account = authStore.sessions.firstOrNull { it.accountId == accountId }

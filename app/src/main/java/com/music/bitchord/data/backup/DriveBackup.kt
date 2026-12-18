@@ -288,7 +288,15 @@ object DriveBackup {
         }
         refreshDevices(context)
         val found = (_devices.value as? Devices.Loaded)?.list.orEmpty()
-        if (_settings.value.needsDevice && found.isEmpty()) chooseNewDevice(context)
+        if (_settings.value.needsDevice) {
+            if (found.isEmpty()) {
+                chooseNewDevice(context)
+            } else {
+                // Automatically restore settings & listening history from the most recent device backup.
+                val latest = found.maxByOrNull { it.lastSyncAt } ?: found.first()
+                restoreAs(context, latest)
+            }
+        }
     }
 
     /**
