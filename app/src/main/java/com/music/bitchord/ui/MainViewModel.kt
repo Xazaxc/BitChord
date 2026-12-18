@@ -1949,7 +1949,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         .onSuccess { shelf ->
                             if (isCurrentHomeLoad(identity, generation)) {
                                 _homeRecentlyPlayedLoading.value = false
-                                shelf?.let { publishHomeShelves(listOf(it), prepend = true) }
+                                shelf?.let {
+                                    publishHomeShelves(listOf(it), prepend = true)
+                                    val recentSongs = it.items.mapNotNull { item ->
+                                        item.videoId?.let { vid ->
+                                            Song(
+                                                videoId = vid,
+                                                title = item.title,
+                                                artist = item.subtitle,
+                                                thumbnailUrl = item.thumbnailUrl,
+                                                fromAutoplay = false,
+                                            )
+                                        }
+                                    }
+                                    val mixes = com.music.bitchord.playback.SmartRecommender.buildDailyMixes(recentSongs) +
+                                        com.music.bitchord.playback.SmartRecommender.buildDynamicPlaylists(
+                                            recentSongs,
+                                            com.music.bitchord.playback.PodcastStateStore.unfinishedEpisodes(),
+                                        )
+                                    if (mixes.isNotEmpty()) {
+                                        mixes.forEach { mix -> smartMixSongs[mix.id] = mix.songs }
+                                        val mixItems = mixes.map { mix ->
+                                            ShelfItem(
+                                                title = mix.title,
+                                                subtitle = mix.subtitle,
+                                                thumbnailUrl = mix.songs.firstOrNull()?.thumbnailUrl,
+                                                videoId = null,
+                                                browseId = mix.id,
+                                                browseType = BrowseType.PLAYLIST,
+                                            )
+                                        }
+                                        publishHomeShelves(
+                                            listOf(HomeShelf("Daily Mixes & Smart Radio", mixItems)),
+                                            prepend = false,
+                                        )
+                                    }
+                                }
                             }
                         }
                         .onFailure {
@@ -3026,6 +3061,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private val smartMixSongs = java.util.concurrent.ConcurrentHashMap<String, List<Song>>()
+
     fun openDetail(
         browseId: String,
         title: String,
@@ -3042,6 +3079,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 it.browseId == browseId && it.songs is UiState.Loading
             } == true
         ) return
+        if (browseId.startsWith("smart:")) {
+            val mixSongs = smartMixSongs[browseId].orEmpty()
+            _detailStack.value += DetailPage(
+                browseId = browseId,
+                title = title,
+                subtitle = subtitle,
+                thumbnailUrl = thumbnailUrl,
+                songs = if (mixSongs.isEmpty()) UiState.Error(text(R.string.no_tracks_here)) else UiState.Success(mixSongs),
+                type = BrowseType.PLAYLIST,
+            )
+            return
+        }
         if (browseId.startsWith(SPOTIFY_PAGE_PREFIX)) {
             openSpotifyPage(browseId, title, subtitle, thumbnailUrl)
             return

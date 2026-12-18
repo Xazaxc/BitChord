@@ -26,12 +26,17 @@ object PodcastStateStore {
     private val resumeMap = LinkedHashMap<String, ResumeEntry>()
     private val followedShows = LinkedHashSet<String>()
 
+    private val _speedFlow = kotlinx.coroutines.flow.MutableStateFlow(1.0f)
+    val speedFlow: kotlinx.coroutines.flow.StateFlow<Float> = _speedFlow
+
     @Volatile
     var podcastSpeed: Float = 1.0f
         private set
 
     fun setPodcastSpeed(speed: Float) {
-        podcastSpeed = speed.coerceIn(0.75f, 2.5f)
+        val clamped = speed.coerceIn(0.75f, 2.5f)
+        podcastSpeed = clamped
+        _speedFlow.value = clamped
     }
 
     fun effectiveSpeed(isPodcast: Boolean, musicSpeed: Float = 1.0f): Float =

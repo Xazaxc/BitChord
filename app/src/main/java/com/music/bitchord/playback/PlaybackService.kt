@@ -1815,6 +1815,14 @@ class PlaybackService : MediaLibraryService() {
                 }
         }
 
+        scope.launch {
+            PodcastStateStore.speedFlow.collect { speed ->
+                val currentSong = exoPlayer.currentMediaItem?.toSong()
+                if (currentSong?.isPodcast == true && kotlin.math.abs(exoPlayer.playbackParameters.speed - speed) > 0.01f) {
+                    exoPlayer.setPlaybackSpeed(speed)
+                }
+            }
+        }
         bluetoothTracker.start()
         scope.launch {
             // A codec change (LDAC 24-bit ↔ SBC) can flip float output on or off,
