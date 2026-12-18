@@ -198,7 +198,6 @@ fun HomeScreen(
     // Find Your Mood's order: shuffled anew on each launch and each pull to
     // refresh, held still while the page is scrolled or left and come back to.
     var moodSeed by rememberSaveable { mutableIntStateOf(Random.nextInt()) }
-    var showAllHomeShelves by rememberSaveable { mutableStateOf(false) }
     val rankedShelves = remember(state, chipFeed) {
         val raw = (state as? UiState.Success)?.data ?: emptyList()
         if (chipFeed) raw else SmartRecommender.rankHomeShelves(raw)
@@ -293,13 +292,8 @@ fun HomeScreen(
                     if (chipFeed && state.data.isEmpty()) {
                         item { MessageState(stringResource(Res.string.home_chip_empty)) }
                     }
-                    val visibleShelves = if (chipFeed || showAllHomeShelves || rankedShelves.size <= 5) {
-                        rankedShelves
-                    } else {
-                        rankedShelves.take(5)
-                    }
                     homeRows(
-                        shelves = visibleShelves,
+                        shelves = rankedShelves,
                         layout = if (chipFeed) HomeLayout.Default else homeLayout,
                         topPicks = topPicks,
                         topPicksLoading = topPicksLoading,
@@ -316,22 +310,6 @@ fun HomeScreen(
                         // A chip's feed is YouTube's page, not the listener's Home.
                         speedDialGrid = speedDialOn && !chipFeed,
                     )
-                    if (!chipFeed && !showAllHomeShelves && rankedShelves.size > 5) {
-                        item(key = "home-show-more") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = PAGE_GUTTER, vertical = 12.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                HomeChipItem(
-                                    title = "Tampilkan semua (${rankedShelves.size})",
-                                    selected = false,
-                                    onClick = { showAllHomeShelves = true },
-                                )
-                            }
-                        }
-                    }
                     if (loadingMore) feedMoreSkeleton()
                 }
             }

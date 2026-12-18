@@ -1,10 +1,14 @@
 package com.music.bitchord.auth
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -123,23 +127,42 @@ fun YtMusicLoginScreen(
     }
     var verifyingGoogle by remember { mutableStateOf(false) }
     var firebaseError by remember { mutableStateOf<String?>(null) }
-    var autoCapturedOnce by remember { mutableStateOf(false) }
-    var silentYtmSync by remember { mutableStateOf(false) }
+    var oauthStatus by remember { mutableStateOf<String?>(null) }
+    var librarySummary by remember { mutableStateOf<YouTubeOAuthLibrary.LibrarySummary?>(null) }
+
+    val consentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult(),
+    ) { res ->
+        val delegate = firebaseDelegate ?: return@rememberLauncherForActivityResult
+        if (res.resultCode == Activity.RESULT_OK) {
+            val token = delegate.extractYouTubeTokenFromIntent(context, res.data)
+            if (token != null) {
+                authStore.youtubeOAuthToken = token
+                oauthStatus = "Akses YouTube Music OAuth aktif"
+                scope.launch {
+                    YouTubeOAuthLibrary.fetchSummary(token)
+                        .onSuccess { librarySummary = it }
+                        .onFailure { firebaseError = it.localizedMessage }
+                }
+            }
+        }
+    }
 
     val currentOnCaptured by rememberUpdatedState(onCaptured)
     val currentOnUnavailable by rememberUpdatedState(onCaptureUnavailable)
     val currentOnPageReady by rememberUpdatedState(onPageReady)
 
-    // Silently restore an already-authorized Firebase Google account on sign-in open
+    // Silently restore an already-authorized Firebase Google account & YouTube OAuth on sign-in open
     LaunchedEffect(mode, firebaseDelegate) {
         if (mode != WebSessionMode.SIGN_IN || firebaseDelegate == null) return@LaunchedEffect
         val restored = firebaseDelegate.attemptAutoSignIn(context)
         if (restored != null) {
             firebaseAccount = restored
             authStore.setFirebaseGoogleAccount(restored.uid, restored.email, restored.displayName)
-            val existingCookies = CookieManager.getInstance().getCookie(MUSIC_ORIGIN)
-            if (existingCookies != null && AuthStore.hasApiSid(existingCookies)) {
-                silentYtmSync = true
+            val savedToken = authStore.youtubeOAuthToken
+            if (!savedToken.isNullOrBlank()) {
+                oauthStatus = "Akses YouTube Music OAuth aktif"
+                YouTubeOAuthLibrary.fetchSummary(savedToken).onSuccess { librarySummary = it }
             }
         }
     }
@@ -153,113 +176,6 @@ fun YtMusicLoginScreen(
 
     Column(modifier = modifier.fillMaxSize()) {
         if (mode == WebSessionMode.SIGN_IN && firebaseDelegate != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(BannerSurfaceColor)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    BasicText(
-                        text = if (firebaseAccount != null) {
-                            "Akun Google terverifikasi"
-                        } else {
-                            "Pilih akun Google via Firebase"
-                        },
-                        style = TextStyle(
-                            color = BannerTitleColor,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    BasicText(
-                        text = firebaseError
-                            ?: firebaseAccount?.email
-                            ?: "Verifikasi akun Google sebelum login YouTube Music",
-                        style = TextStyle(
-                            color = if (firebaseError != null) BannerErrorColor else BannerSubtitleColor,
-                            fontSize = 12.sp,
-                        ),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                val buttonShape = RoundedCornerShape(20.dp)
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .clip(buttonShape)
-                        .background(BannerButtonFillColor)
-                        .border(1.dp, BannerButtonBorderColor, buttonShape)
-                        .clickable(
-                            enabled = !verifyingGoogle,
-                            role = Role.Button,
-                            onClick = {
-                                if (verifyingGoogle) return@clickable
-                                firebaseError = null
-                                verifyingGoogle = true
-                                scope.launch {
-                                    try {
-                                        when (val result = firebaseDelegate.signInWithGoogle(context)) {
-                                            is FirebaseGoogleSignInResult.Success -> {
-                                                firebaseAccount = result.account
-                                                authStore.setFirebaseGoogleAccount(
-                                                    result.account.uid,
-                                                    result.account.email,
-                                                    result.account.displayName,
-                                                )
-                                                if (!onMusicOrigin) {
-                                                    webView?.loadUrl(loginUrlForEmail(result.account.email))
-                                                }
-                                            }
-                                            FirebaseGoogleSignInResult.Cancelled -> Unit
-                                            is FirebaseGoogleSignInResult.Error -> {
-                                                firebaseError = result.message
-                                            }
-                                        }
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (e: Exception) {
-                                        firebaseError = e.localizedMessage ?: "Gagal verifikasi akun Google"
-                                    } finally {
-                                        verifyingGoogle = false
-                                    }
-                                }
-                            },
-                        )
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                        .testTag("ytmusic_firebase_google_button"),
-                ) {
-                    BasicText(
-                        text = when {
-                            verifyingGoogle -> "Memverifikasi…"
-                            firebaseAccount != null -> "Ganti Akun"
-                            else -> "Pilih Google"
-                        },
-                        style = TextStyle(
-                            color = BannerTitleColor,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        maxLines = 1,
-                    )
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(BannerDividerColor),
-            )
-        }
-
-        if (!showWebView && mode == WebSessionMode.SIGN_IN && firebaseDelegate != null) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -273,31 +189,45 @@ fun YtMusicLoginScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     BasicText(
-                        text = if (firebaseAccount != null) "Akun Google Siap" else "Masuk ke BitChord",
+                        text = if (firebaseAccount != null) "Akun Google Terhubung" else "Masuk ke BitChord",
                         style = TextStyle(
                             color = BannerTitleColor,
-                            fontSize = 20.sp,
+                            fontSize = 22.sp,
                             fontWeight = FontWeight.Bold,
                         ),
                     )
                     BasicText(
-                        text = if (firebaseAccount != null) {
-                            "${firebaseAccount?.email} terverifikasi via Firebase. Hubungkan sinkronisasi YouTube Music agar riwayat & library tersinkron 2 arah."
-                        } else {
-                            "Verifikasi akun Google langsung via Firebase tanpa dialihkan ke browser."
-                        },
+                        text = firebaseAccount?.let {
+                            buildString {
+                                append(it.displayName ?: it.email)
+                                append(" (${it.email})")
+                                oauthStatus?.let { st -> append("\n$st") }
+                                librarySummary?.let { lib ->
+                                    append("\nLibrary terdeteksi: ${lib.playlistCount} playlist, ${lib.likedCount} lagu disukai")
+                                }
+                            }
+                        } ?: "Login langsung menggunakan Google & Firebase tanpa membuka website atau WebView.",
                         style = TextStyle(
                             color = BannerSubtitleColor,
                             fontSize = 14.sp,
                         ),
                     )
+                    if (firebaseError != null) {
+                        BasicText(
+                            text = firebaseError!!,
+                            style = TextStyle(
+                                color = BannerErrorColor,
+                                fontSize = 12.sp,
+                            ),
+                        )
+                    }
                     Spacer(Modifier.height(6.dp))
                     val primaryShape = RoundedCornerShape(24.dp)
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 50.dp)
                             .clip(primaryShape)
                             .background(Color(0xFFFA2D48))
                             .clickable(
@@ -317,9 +247,20 @@ fun YtMusicLoginScreen(
                                                         result.account.email,
                                                         result.account.displayName,
                                                     )
-                                                    val existingCookies = CookieManager.getInstance().getCookie(MUSIC_ORIGIN)
-                                                    if (existingCookies != null && AuthStore.hasApiSid(existingCookies)) {
-                                                        silentYtmSync = true
+                                                    when (val yt = firebaseDelegate.authorizeYouTube(context, result.account.email)) {
+                                                        is YouTubeOAuthOutcome.Granted -> {
+                                                            authStore.youtubeOAuthToken = yt.accessToken
+                                                            oauthStatus = "Akses YouTube Music OAuth aktif"
+                                                            YouTubeOAuthLibrary.fetchSummary(yt.accessToken)
+                                                                .onSuccess { librarySummary = it }
+                                                                .onFailure { firebaseError = it.localizedMessage }
+                                                        }
+                                                        is YouTubeOAuthOutcome.NeedsConsent -> {
+                                                            consentLauncher.launch(IntentSenderRequest.Builder(yt.intentSender).build())
+                                                        }
+                                                        is YouTubeOAuthOutcome.Error -> {
+                                                            firebaseError = yt.message
+                                                        }
                                                     }
                                                 }
                                                 FirebaseGoogleSignInResult.Cancelled -> Unit
@@ -337,13 +278,14 @@ fun YtMusicLoginScreen(
                                     }
                                 },
                             )
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                            .padding(horizontal = 20.dp, vertical = 12.dp)
+                            .testTag("ytmusic_firebase_google_button"),
                     ) {
                         BasicText(
                             text = when {
                                 verifyingGoogle -> "Memverifikasi…"
-                                firebaseAccount != null -> "Ganti Akun Google (Firebase)"
-                                else -> "Masuk dengan Google (Firebase)"
+                                firebaseAccount != null -> "Ganti / Sinkronkan Akun Google"
+                                else -> "Masuk dengan Google (Tanpa WebView)"
                             },
                             style = TextStyle(
                                 color = Color.White,
@@ -352,59 +294,46 @@ fun YtMusicLoginScreen(
                             ),
                         )
                     }
-                    val secondaryShape = RoundedCornerShape(24.dp)
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 44.dp)
-                            .clip(secondaryShape)
-                            .background(BannerButtonFillColor)
-                            .border(1.dp, BannerButtonBorderColor, secondaryShape)
-                            .clickable(role = Role.Button) { showWebView = true }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                    ) {
-                        BasicText(
-                            text = if (firebaseAccount != null) {
-                                "Sinkronkan YouTube Music (In-App)"
-                            } else {
-                                "Hubungkan YouTube Music (In-App)"
-                            },
-                            style = TextStyle(
-                                color = BannerTitleColor,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                        )
-                    }
-                }
-            }
-            if (silentYtmSync) {
-                AndroidView(
-                    modifier = Modifier.width(1.dp).height(1.dp),
-                    factory = { viewContext ->
-                        WebView(viewContext).apply {
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            webChromeClient = QuietWebChromeClient()
-                            webViewClient = object : WebViewClient() {
-                                override fun onPageFinished(view: WebView?, url: String?) {
-                                    val cookies = CookieManager.getInstance().getCookie(MUSIC_ORIGIN)
-                                    if (!autoCapturedOnce && view != null && url?.startsWith(MUSIC_ORIGIN) == true &&
-                                        cookies != null && AuthStore.hasApiSid(cookies)
-                                    ) {
-                                        autoCapturedOnce = true
-                                        captureFrom(view, currentOnCaptured) {
-                                            silentYtmSync = false
-                                            autoCapturedOnce = false
+                    if (firebaseAccount != null && authStore.youtubeOAuthToken.isNullOrBlank()) {
+                        val secondaryShape = RoundedCornerShape(24.dp)
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 46.dp)
+                                .clip(secondaryShape)
+                                .background(BannerButtonFillColor)
+                                .border(1.dp, BannerButtonBorderColor, secondaryShape)
+                                .clickable(role = Role.Button) {
+                                    scope.launch {
+                                        when (val yt = firebaseDelegate.authorizeYouTube(context, firebaseAccount?.email)) {
+                                            is YouTubeOAuthOutcome.Granted -> {
+                                                authStore.youtubeOAuthToken = yt.accessToken
+                                                oauthStatus = "Akses YouTube Music OAuth aktif"
+                                                YouTubeOAuthLibrary.fetchSummary(yt.accessToken)
+                                                    .onSuccess { librarySummary = it }
+                                                    .onFailure { firebaseError = it.localizedMessage }
+                                            }
+                                            is YouTubeOAuthOutcome.NeedsConsent -> {
+                                                consentLauncher.launch(IntentSenderRequest.Builder(yt.intentSender).build())
+                                            }
+                                            is YouTubeOAuthOutcome.Error -> firebaseError = yt.message
                                         }
                                     }
                                 }
-                            }
-                            loadUrl("$MUSIC_ORIGIN/")
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                        ) {
+                            BasicText(
+                                text = "Sinkronkan Library Google Music (OAuth)",
+                                style = TextStyle(
+                                    color = BannerTitleColor,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                            )
                         }
-                    },
-                )
+                    }
+                }
             }
         } else {
         AndroidView(
@@ -434,15 +363,6 @@ fun YtMusicLoginScreen(
                             val atMusic = url?.startsWith(MUSIC_ORIGIN) == true
                             onMusicOrigin = atMusic
                             currentOnPageReady(atMusic)
-                            val cookies = CookieManager.getInstance().getCookie(MUSIC_ORIGIN)
-                            if (mode == WebSessionMode.SIGN_IN && !autoCapturedOnce && view != null &&
-                                atMusic && cookies != null && AuthStore.hasApiSid(cookies)
-                            ) {
-                                autoCapturedOnce = true
-                                captureFrom(view, currentOnCaptured) {
-                                    autoCapturedOnce = false
-                                }
-                            }
                         }
                     }
 

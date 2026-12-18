@@ -2,6 +2,7 @@ package com.music.bitchord.playback
 
 import com.music.bitchord.data.model.HomeShelf
 import com.music.bitchord.data.model.KeyedMix
+import com.music.bitchord.data.model.SearchResult
 import com.music.bitchord.data.model.ShelfItem
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.playback.smart.TrackAnalysis
@@ -567,7 +568,99 @@ object SmartRecommender {
             val shelfScore = scoreShelf(shelf.title, rankedItems, signals, mood)
             shelf.copy(items = rankedItems) to shelfScore
         }
-        return scoredShelves.sortedByDescending { it.second }.map { it.first }
+        val sorted = scoredShelves.sortedByDescending { it.second }.map { it.first }
+        // Consolidate thin shelves (< 4 items) into a unified curated shelf so Home stays compact without a "Show all" button.
+        val rich = mutableListOf<HomeShelf>()
+        val mergedItems = mutableListOf<ShelfItem>()
+        for (shelf in sorted) {
+            if (shelf.items.size < 4 && rich.size >= 2) {
+                mergedItems += shelf.items
+            } else {
+                rich += shelf
+            }
+        }
+        if (mergedItems.isNotEmpty()) {
+            val deduped = mergedItems.distinctBy { it.videoId ?: it.browseId ?: it.title }.take(14)
+            rich += HomeShelf(title = "Pilihan Untukmu", items = deduped)
+        }
+        return rich
+    }
+
+    /**
+     * BitChord Search Ranker: filters blocked artists, prioritizes exact/prefix matches,
+     * personal taste affinity & likes, and downranks skipped/noisy variants unless queried.
+     */
+    fun rankSearchResults(
+        query: String,
+        results: List<SearchResult>,
+        signals: TasteSignals = snapshotSignals(),
+    ): List<SearchResult> {
+        if (results.isEmpty()) return results
+        val q = query.trim().lowercase()
+        val queryWantsVariant = q.isNotEmpty() && VARIANT_NOISE.containsMatchIn(q)
+        return results
+            .filterNot { result ->
+                when (result) {
+                    is SearchResult.TopTrack -> isArtistBlocked(result.song.artist)
+                    is SearchResult.Track -> isArtistBlocked(result.song.artist)
+                    is SearchResult.Browse -> isArtistBlocked(result.item.subtitle) || isArtistBlocked(result.item.title)
+                }
+            }
+            .mapIndexed { idx, result ->
+                var score = if (results.size > 1) (1.0 - idx.toDouble() / results.size.toDouble()) * 0.4 else 0.4
+                when (result) {
+                    is SearchResult.TopTrack -> {
+                        score += 5.0
+                        score += scoreSongMatch(q, result.song, signals, queryWantsVariant)
+                    }
+                    is SearchResult.Track -> {
+                        score += scoreSongMatch(q, result.song, signals, queryWantsVariant)
+                    }
+                    is SearchResult.Browse -> {
+                        val title = result.item.title.lowercase()
+                        val sub = result.item.subtitle.lowercase()
+                        if (q.isNotEmpty()) {
+                            if (title == q) score += 2.2
+                            else if (title.startsWith(q)) score += 1.4
+                            else if (q in title) score += 0.7
+                            if (q in sub) score += 0.5
+                        }
+                    }
+                }
+                result to score
+            }
+            .sortedByDescending { it.second }
+            .map { it.first }
+    }
+
+    private fun scoreSongMatch(
+        q: String,
+        song: Song,
+        signals: TasteSignals,
+        queryWantsVariant: Boolean,
+    ): Double {
+        var score = 0.0
+        val title = song.title.lowercase()
+        val artist = song.artist.lowercase()
+        if (q.isNotEmpty()) {
+            when {
+                title == q -> score += 2.5
+                title.startsWith(q) -> score += 1.6
+                q in title -> score += 0.8
+            }
+            if (q in artist) score += 0.7
+        }
+        if (song.videoId in signals.likedVideoIds) score += 1.1
+        if (song.videoId in signals.skippedVideoIds) score -= 2.0
+        for (a in QueueBuilder.artistSet(song.artist)) {
+            score += min(1.8, (signals.affinityArtists[a] ?: 0.0) * 0.5)
+            val skips = signals.skippedArtists[a] ?: 0
+            if (skips > 0) score -= skips * 1.2
+        }
+        if (!queryWantsVariant && VARIANT_NOISE.containsMatchIn(song.title)) {
+            score -= 1.4
+        }
+        return score
     }
 
     /**

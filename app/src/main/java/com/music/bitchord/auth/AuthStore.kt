@@ -136,6 +136,12 @@ class AuthStore(context: Context) {
             if (value.isNullOrBlank()) remove(KEY_FIREBASE_DISPLAY_NAME) else putString(KEY_FIREBASE_DISPLAY_NAME, value)
         }.apply()
 
+    var youtubeOAuthToken: String?
+        get() = prefs.getString(KEY_YT_OAUTH_TOKEN, null)
+        set(value) = prefs.edit().apply {
+            if (value.isNullOrBlank()) remove(KEY_YT_OAUTH_TOKEN) else putString(KEY_YT_OAUTH_TOKEN, value)
+        }.apply()
+
     fun setFirebaseGoogleAccount(uid: String?, email: String?, displayName: String?) {
         prefs.edit().apply {
             if (uid.isNullOrBlank()) remove(KEY_FIREBASE_UID) else putString(KEY_FIREBASE_UID, uid)
@@ -149,6 +155,7 @@ class AuthStore(context: Context) {
             .remove(KEY_FIREBASE_UID)
             .remove(KEY_FIREBASE_EMAIL)
             .remove(KEY_FIREBASE_DISPLAY_NAME)
+            .remove(KEY_YT_OAUTH_TOKEN)
             .apply()
     }
 
@@ -329,6 +336,7 @@ class AuthStore(context: Context) {
         private const val KEY_FIREBASE_UID = "firebase_google_uid"
         private const val KEY_FIREBASE_EMAIL = "firebase_google_email"
         private const val KEY_FIREBASE_DISPLAY_NAME = "firebase_google_display_name"
+        private const val KEY_YT_OAUTH_TOKEN = "youtube_oauth_token"
         private const val SETTING_PREFIX = "setting."
     }
 }
@@ -346,10 +354,19 @@ sealed interface FirebaseGoogleSignInResult {
     data class Error(val message: String) : FirebaseGoogleSignInResult
 }
 
+sealed interface YouTubeOAuthOutcome {
+    data class Granted(val accessToken: String) : YouTubeOAuthOutcome
+    data class NeedsConsent(val intentSender: android.content.IntentSender) : YouTubeOAuthOutcome
+    data class Error(val message: String) : YouTubeOAuthOutcome
+}
+
 interface FirebaseGoogleSignInDelegate {
     fun currentAccount(): FirebaseGoogleAccountInfo?
     suspend fun attemptAutoSignIn(context: Context): FirebaseGoogleAccountInfo?
     suspend fun signInWithGoogle(context: Context): FirebaseGoogleSignInResult
+    suspend fun authorizeYouTube(context: Context, email: String?): YouTubeOAuthOutcome =
+        YouTubeOAuthOutcome.Error("YouTube OAuth tidak tersedia")
+    fun extractYouTubeTokenFromIntent(context: Context, data: android.content.Intent?): String? = null
 }
 
 /**

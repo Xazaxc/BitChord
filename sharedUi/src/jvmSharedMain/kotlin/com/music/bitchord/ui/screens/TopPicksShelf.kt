@@ -3,6 +3,7 @@ package com.music.bitchord.ui.screens
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -1573,14 +1574,32 @@ internal fun FindYourMoodShelf(
     val moods = remember(seed) { TopPickMood.entries.filter { it.isCoreMood }.shuffled(Random(seed)) }
     val rows = remember(moods) { listOf(moods.filterIndexed { i, _ -> i % 2 == 0 }, moods.filterIndexed { i, _ -> i % 2 == 1 }) }
     Column(Modifier.padding(bottom = 16.dp)) {
-        SectionHeader(stringResource(Res.string.find_your_mood), onShowAll = onShowAll, large = true)
+        SectionHeader(stringResource(Res.string.find_your_mood), onShowAll = null, large = true)
         Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(top = 2.dp),
         ) {
-            rows.forEach { rowMoods ->
+            rows.forEachIndexed { rowIndex, rowMoods ->
                 if (rowMoods.isNotEmpty()) {
+                    val rowState = rememberLazyListState(
+                        initialFirstVisibleItemIndex = if (rowIndex == 1) (rowMoods.size / 2).coerceAtLeast(0) else 0,
+                    )
+                    LaunchedEffect(rowState, rowIndex, rowMoods.size) {
+                        var direction = if (rowIndex == 0) 1f else -1f
+                        while (true) {
+                            kotlinx.coroutines.delay(16L)
+                            if (!rowState.isScrollInProgress) {
+                                if (direction > 0f && !rowState.canScrollForward) {
+                                    direction = -1f
+                                } else if (direction < 0f && !rowState.canScrollBackward) {
+                                    direction = 1f
+                                }
+                                rowState.scrollBy(direction * 0.9f)
+                            }
+                        }
+                    }
                     ShelfRow(
+                        state = rowState,
                         contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {

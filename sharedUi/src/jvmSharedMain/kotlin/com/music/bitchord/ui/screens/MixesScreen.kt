@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,18 +102,22 @@ fun MixesScreen(
             ?.let { SmartRecommender.rankMixes(it) }
             ?.let(::groupMixes)
     }
-    var selectedRadioTab by remember { mutableStateOf("Semua") }
     val filterTabs = remember(sections) {
         if (sections == null || sections.isEmpty) {
             emptyList()
         } else {
             buildList {
-                add("Semua")
                 if (sections.smart.isNotEmpty()) add("Smart Radio")
                 if (sections.stations.isNotEmpty()) add("Stations")
                 if (sections.yours.isNotEmpty()) add("Your Mixes")
                 sections.moods.forEach { add(it.name) }
             }
+        }
+    }
+    var selectedRadioTab by remember { mutableStateOf("Smart Radio") }
+    LaunchedEffect(filterTabs) {
+        if (filterTabs.isNotEmpty() && selectedRadioTab !in filterTabs) {
+            selectedRadioTab = filterTabs.first()
         }
     }
     PullToRefresh(
@@ -184,7 +189,7 @@ fun MixesScreen(
                                 }
                             }
                         }
-                        if ((selectedRadioTab == "Semua" || selectedRadioTab == "Smart Radio") && sections.smart.isNotEmpty()) {
+                        if (selectedRadioTab == "Smart Radio" && sections.smart.isNotEmpty()) {
                             item(key = "smart") {
                                 FeatureCarousel(
                                     title = "Daily Mixes & Smart Radio",
@@ -194,12 +199,12 @@ fun MixesScreen(
                                 )
                             }
                         }
-                        if ((selectedRadioTab == "Semua" || selectedRadioTab == "Stations") && sections.stations.isNotEmpty()) {
+                        if (selectedRadioTab == "Stations" && sections.stations.isNotEmpty()) {
                             item(key = "stations") {
                                 StationGrid(sections.stations, onItemClick, onItemLongPress)
                             }
                         }
-                        if ((selectedRadioTab == "Semua" || selectedRadioTab == "Your Mixes") && sections.yours.isNotEmpty()) {
+                        if (selectedRadioTab == "Your Mixes" && sections.yours.isNotEmpty()) {
                             item(key = "yours") {
                                 FeatureCarousel(
                                     title = stringResource(Res.string.mixes_yours),
@@ -209,10 +214,7 @@ fun MixesScreen(
                                 )
                             }
                         }
-                        val visibleMoods = when (selectedRadioTab) {
-                            "Semua" -> sections.moods.take(2)
-                            else -> sections.moods.filter { it.name == selectedRadioTab }
-                        }
+                        val visibleMoods = sections.moods.filter { it.name == selectedRadioTab }
                         visibleMoods.forEach { mood ->
                             item(key = "mood:${mood.key}") {
                                 Shelf(

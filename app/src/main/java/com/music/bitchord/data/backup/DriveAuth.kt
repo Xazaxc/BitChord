@@ -58,6 +58,7 @@ import kotlin.coroutines.resumeWithException
 object DriveAuth {
 
     const val SCOPE_APPDATA = "https://www.googleapis.com/auth/drive.appdata"
+    const val SCOPE_YOUTUBE_READONLY = "https://www.googleapis.com/auth/youtube.readonly"
     private const val ACCOUNT_TYPE = "com.google"
     private const val TAG = "Auth"
 
@@ -104,6 +105,21 @@ object DriveAuth {
                     SignInResult.Cancelled -> FirebaseGoogleSignInResult.Cancelled
                     is SignInResult.Error -> FirebaseGoogleSignInResult.Error(result.message)
                 }
+
+            override suspend fun authorizeYouTube(
+                context: Context,
+                email: String?,
+            ): com.music.bitchord.auth.YouTubeOAuthOutcome = runCatching {
+                when (val out = this@DriveAuth.authorizeYouTube(context, email)) {
+                    is Outcome.Granted -> com.music.bitchord.auth.YouTubeOAuthOutcome.Granted(out.accessToken)
+                    is Outcome.NeedsConsent -> com.music.bitchord.auth.YouTubeOAuthOutcome.NeedsConsent(out.intent.intentSender)
+                }
+            }.getOrElse { e ->
+                com.music.bitchord.auth.YouTubeOAuthOutcome.Error(e.localizedMessage ?: "Gagal otorisasi YouTube")
+            }
+
+            override fun extractYouTubeTokenFromIntent(context: Context, data: Intent?): String? =
+                runCatching { (fromIntent(context, data) as? Outcome.Granted)?.accessToken }.getOrNull()
         }
     }
 
@@ -218,6 +234,19 @@ object DriveAuth {
     suspend fun authorize(context: Context, account: String?): Outcome {
         val request = AuthorizationRequest.builder()
             .setRequestedScopes(listOf(Scope(SCOPE_APPDATA)))
+            .apply { if (account != null) setAccount(Account(account, ACCOUNT_TYPE)) }
+            .build()
+        val result = Identity.getAuthorizationClient(context).authorize(request).await()
+        return result.toOutcome()
+    }
+
+    /**
+     * Native Google Play Services OAuth for `youtube.readonly` + `drive.appdata`
+     * without opening any WebView or external browser.
+     */
+    suspend fun authorizeYouTube(context: Context, account: String?): Outcome {
+        val request = AuthorizationRequest.builder()
+            .setRequestedScopes(listOf(Scope(SCOPE_YOUTUBE_READONLY), Scope(SCOPE_APPDATA)))
             .apply { if (account != null) setAccount(Account(account, ACCOUNT_TYPE)) }
             .build()
         val result = Identity.getAuthorizationClient(context).authorize(request).await()

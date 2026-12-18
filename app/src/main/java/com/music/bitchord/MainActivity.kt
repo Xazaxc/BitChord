@@ -487,6 +487,7 @@ class MainActivity : AppCompatActivity() {
                         onRenderedChanged = {},
                         modifier = Modifier.fillMaxSize(),
                         priority = 10,
+                        allowWhenPaused = true,
                     )
                 }
                 return@setContent
