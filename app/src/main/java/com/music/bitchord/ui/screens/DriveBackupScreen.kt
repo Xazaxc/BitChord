@@ -7,6 +7,7 @@ import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -30,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -101,7 +103,10 @@ fun DriveBackupScreen(
     val result by DriveBackup.result.collectAsStateWithLifecycle()
     val available = remember { DriveAuth.available(context) }
     val safState by SafFolderBackup.state.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { SafFolderBackup.init(context) }
+    LaunchedEffect(Unit) {
+        SafFolderBackup.init(context)
+        DriveBackup.tryRestoreFirebaseSession(context)
+    }
 
     var safBusy by remember { mutableStateOf(false) }
     val safFolderPicker = rememberLauncherForActivityResult(
@@ -140,6 +145,7 @@ fun DriveBackupScreen(
     }
 
     var connectError by remember { mutableStateOf<String?>(null) }
+    var signingIn by remember { mutableStateOf(false) }
     // What to do once the consent sheet is answered: connecting is its own
     // errand, but "Sync now" on a lost grant should carry on afterwards.
     var afterSignIn by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -160,9 +166,11 @@ fun DriveBackupScreen(
         // sheet that failed instead (an unregistered app, a network error)
         // still comes back cancelled, but with the reason in its data.
         if (answer.resultCode != Activity.RESULT_OK && answer.data == null) {
+            signingIn = false
             return@rememberLauncherForActivityResult
         }
         scope.launch {
+            signingIn = true
             try {
                 DriveBackup.finishSignIn(context, answer.data)
                 then?.invoke()
@@ -174,27 +182,53 @@ fun DriveBackupScreen(
                 }
             } catch (e: Exception) {
                 connectError = friendlyDriveAuthError(e.message, context.getString(R.string.unknown_error))
+            } finally {
+                signingIn = false
             }
         }
     }
 
     fun signIn(then: () -> Unit) {
+        if (signingIn) return
         connectError = null
+        signingIn = true
         scope.launch {
             try {
-                when (val outcome = DriveBackup.beginSignIn(context)) {
+                // Step 1: Authenticate the Google account via Firebase Auth + Credential Manager
+                val firebaseEmail = when (val authResult = DriveBackup.signInWithFirebase(context)) {
+                    is DriveAuth.SignInResult.Success -> authResult.account.email
+                    DriveAuth.SignInResult.Cancelled -> {
+                        signingIn = false
+                        return@launch
+                    }
+                    is DriveAuth.SignInResult.Error -> {
+                        signingIn = false
+                        connectError = friendlyDriveAuthError(
+                            authResult.message,
+                            context.getString(R.string.unknown_error),
+                        )
+                        return@launch
+                    }
+                }
+
+                // Step 2: Request scoped `drive.appdata` OAuth access for that verified account
+                when (val outcome = DriveBackup.beginSignIn(context, preferredAccount = firebaseEmail)) {
                     is DriveAuth.Outcome.Granted -> {
                         DriveBackup.signedIn(context, outcome.accessToken)
+                        signingIn = false
                         then()
                     }
                     is DriveAuth.Outcome.NeedsConsent -> {
                         afterSignIn = then
+                        signingIn = false
                         consent.launch(IntentSenderRequest.Builder(outcome.intent.intentSender).build())
                     }
                 }
             } catch (e: CancellationException) {
+                signingIn = false
                 throw e
             } catch (e: Exception) {
+                signingIn = false
                 connectError = friendlyDriveAuthError(e.message, context.getString(R.string.unknown_error))
             }
         }
@@ -277,27 +311,41 @@ fun DriveBackupScreen(
         ) {
             val account = settings.account
             when {
-                account == null -> SettingsRow(
-                    icon = SfIcons.Person,
-                    title = stringResource(R.string.drive_connect),
-                    subtitle = stringResource(R.string.drive_connect_subtitle),
-                    onClick = { signIn(afterConnect) },
-                )
-                settings.needsSignIn -> SettingsRow(
-                    icon = SfIcons.Warning,
-                    title = account,
-                    subtitle = stringResource(R.string.drive_sign_in_again_subtitle),
-                    value = stringResource(R.string.drive_sign_in_again),
-                    onClick = { signIn {} },
-                )
-                else -> SettingsRow(
-                    icon = SfIcons.Person,
-                    title = settings.accountName ?: account,
-                    subtitle = account.takeIf { settings.accountName != null },
-                    value = stringResource(R.string.disconnect),
-                    enabled = !running,
-                    onClick = onConfirmDisconnect,
-                )
+                account == null -> Box(Modifier.testTag("drive_connect_google_button")) {
+                    SettingsRow(
+                        icon = SfIcons.Person,
+                        title = stringResource(R.string.drive_connect),
+                        subtitle = stringResource(R.string.drive_connect_subtitle),
+                        enabled = !signingIn,
+                        trailing = if (signingIn) {
+                            { CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp) }
+                        } else null,
+                        onClick = { signIn(afterConnect) },
+                    )
+                }
+                settings.needsSignIn -> Box(Modifier.testTag("drive_signin_again_button")) {
+                    SettingsRow(
+                        icon = SfIcons.Warning,
+                        title = account,
+                        subtitle = stringResource(R.string.drive_sign_in_again_subtitle),
+                        value = if (signingIn) null else stringResource(R.string.drive_sign_in_again),
+                        enabled = !signingIn,
+                        trailing = if (signingIn) {
+                            { CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp) }
+                        } else null,
+                        onClick = { signIn {} },
+                    )
+                }
+                else -> Box(Modifier.testTag("drive_disconnect_google_button")) {
+                    SettingsRow(
+                        icon = SfIcons.Person,
+                        title = settings.accountName ?: account,
+                        subtitle = account.takeIf { settings.accountName != null },
+                        value = stringResource(R.string.disconnect),
+                        enabled = !running && !signingIn,
+                        onClick = onConfirmDisconnect,
+                    )
+                }
             }
         }
 
@@ -558,7 +606,7 @@ private fun isUnregisteredApiError(raw: String?): Boolean {
 private fun friendlyDriveAuthError(raw: String?, fallback: String): String {
     val msg = raw ?: return fallback
     return if (isUnregisteredApiError(msg)) {
-        "Gunakan opsi Google Drive / Folder Backup di atas (build ini memakai keystore khusus sehingga Play Services API Console dilewati)."
+        "SHA-1 keystore APK ini belum terdaftar di Firebase Console / OAuth Client (atau Google Drive API belum diaktifkan). Sementara itu, opsi Cadangan File Lokal / Folder (SAF) tetap bisa digunakan."
     } else {
         msg
     }

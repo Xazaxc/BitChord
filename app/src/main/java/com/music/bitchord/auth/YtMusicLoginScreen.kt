@@ -1,58 +1,92 @@
 package com.music.bitchord.auth
 
 import android.annotation.SuppressLint
+import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.music.bitchord.data.DebugLog as Log
+import com.music.bitchord.data.web.QuietWebChromeClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
-import com.music.bitchord.data.web.QuietWebChromeClient
 
 private const val MUSIC_ORIGIN = "https://music.youtube.com"
 
 private const val LOGIN_URL =
     "https://accounts.google.com/ServiceLogin" +
         "?ltmpl=music&service=youtube&prompt=select_account" +
-    "&continue=https%3A%2F%2Fmusic.youtube.com%2F"
+        "&continue=https%3A%2F%2Fmusic.youtube.com%2F"
 
 private const val TAG = "BitChord"
+
+private val BannerSurfaceColor = Color(0xFF1C1C22)
+private val BannerDividerColor = Color(0xFF33333D)
+private val BannerTitleColor = Color(0xFFF3F4F6)
+private val BannerSubtitleColor = Color(0xFFB3B6C2)
+private val BannerErrorColor = Color(0xFFFF8A80)
+private val BannerButtonBorderColor = Color(0xFF5A5E70)
+private val BannerButtonFillColor = Color(0xFF282934)
+
+private fun loginUrlForEmail(email: String?): String =
+    if (email.isNullOrBlank()) LOGIN_URL
+    else "$LOGIN_URL&Email=${Uri.encode(email)}"
 
 /**
  * In-app Google sign-in for YouTube Music, and the way to change which channel
  * it listens as.
  *
- * [WebSessionMode.SIGN_IN] loads the standard Google web login with
- * `continue=music.youtube.com`. The user authenticates directly against
- * accounts.google.com (2FA, passkeys etc. all work — it's the real page). When
- * Google redirects back to music.youtube.com the listener confirms the profile
- * shown by the live page. This deliberately leaves a multiple-channel account
- * enough time to choose its Personal or Brand identity before anything is
- * saved. The browser's local Google cookies are cleared on the way in without
- * visiting Google's logout endpoint, so adding an account cannot invalidate a
- * previously saved session.
+ * In [WebSessionMode.SIGN_IN] on phone builds (where [FirebaseGoogleSignInBridge.delegate]
+ * is registered by `DriveBackup.init`), listeners can select/verify their Google
+ * account through Firebase Authentication + Jetpack Credential Manager. The verified
+ * account is saved in [AuthStore] separately from YouTube Music's WebView cookies
+ * and passed as an `Email` login hint so Google's sign-in page pre-selects the
+ * account cleanly without conflicting with `SAPISID` / `__Secure-3PAPISID` cookie
+ * capture or multi-channel selection.
  *
- * [WebSessionMode.SWITCH_CHANNEL] keeps those cookies and opens YouTube Music
- * itself, so the listener can use the avatar menu's own Accounts list — the one
- * screen that authoritatively knows which channels exist and which is which.
- * Nothing is taken automatically there: the session is read when they say so,
- * by raising [captureRequest].
- *
- * Either way what is read is the page's own `ytcfg`, not a guess made later
- * from a server-side fetch. The credential itself never passes through app code.
+ * Kept free of direct `DriveAuth`, Firebase, and Material 3 imports so the `:tv`
+ * module (which compiles this file directly from `app/`) stays 100% compatible.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -74,10 +108,32 @@ fun YtMusicLoginScreen(
     /** For a host that needs the WebView set up differently — the TV app, for its remote. */
     configureWebView: (WebView) -> Unit = {},
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val authStore = remember(context) { AuthStore(context.applicationContext) }
+    val firebaseDelegate = FirebaseGoogleSignInBridge.delegate
+
     var webView by remember { mutableStateOf<WebView?>(null) }
+    var onMusicOrigin by remember { mutableStateOf(false) }
+    var firebaseAccount by remember(firebaseDelegate) {
+        mutableStateOf(firebaseDelegate?.currentAccount())
+    }
+    var verifyingGoogle by remember { mutableStateOf(false) }
+    var firebaseError by remember { mutableStateOf<String?>(null) }
+
     val currentOnCaptured by rememberUpdatedState(onCaptured)
     val currentOnUnavailable by rememberUpdatedState(onCaptureUnavailable)
     val currentOnPageReady by rememberUpdatedState(onPageReady)
+
+    // Silently restore an already-authorized Firebase Google account on sign-in open
+    LaunchedEffect(mode, firebaseDelegate) {
+        if (mode != WebSessionMode.SIGN_IN || firebaseDelegate == null) return@LaunchedEffect
+        val restored = firebaseDelegate.attemptAutoSignIn(context)
+        if (restored != null) {
+            firebaseAccount = restored
+            authStore.setFirebaseGoogleAccount(restored.uid, restored.email, restored.displayName)
+        }
+    }
 
     LaunchedEffect(captureRequest) {
         if (captureRequest == 0) return@LaunchedEffect
@@ -86,39 +142,155 @@ fun YtMusicLoginScreen(
         else captureFrom(view, currentOnCaptured, currentOnUnavailable)
     }
 
-    AndroidView(
-        modifier = modifier.fillMaxSize(),
-        factory = { context ->
-            if (mode == WebSessionMode.SIGN_IN) {
-                BrowserSession.clearGoogleCookies()
-            } else initialCookie?.let(BrowserSession::installGoogleCookies)
-            WebView(context).apply {
-                if (mode == WebSessionMode.SIGN_IN) {
-                    clearCache(true)
-                    clearHistory()
-                    clearFormData()
+    Column(modifier = modifier.fillMaxSize()) {
+        if (mode == WebSessionMode.SIGN_IN && firebaseDelegate != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(BannerSurfaceColor)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    BasicText(
+                        text = if (firebaseAccount != null) {
+                            "Akun Google terverifikasi"
+                        } else {
+                            "Pilih akun Google via Firebase"
+                        },
+                        style = TextStyle(
+                            color = BannerTitleColor,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    BasicText(
+                        text = firebaseError
+                            ?: firebaseAccount?.email
+                            ?: "Verifikasi akun Google sebelum login YouTube Music",
+                        style = TextStyle(
+                            color = if (firebaseError != null) BannerErrorColor else BannerSubtitleColor,
+                            fontSize = 12.sp,
+                        ),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                webChromeClient = QuietWebChromeClient()
-                configureWebView(this)
-
-                webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView?, url: String?) {
-                        // Reaching the Music origin only enables confirmation.
-                        // A multi-channel login can still be waiting for the
-                        // listener to choose an identity on this very page.
-                        // Capturing automatically here is the race that used to
-                        // create a fake "Personal" profile and close too soon.
-                        currentOnPageReady(url?.startsWith(MUSIC_ORIGIN) == true)
-                    }
+                Spacer(Modifier.width(12.dp))
+                val buttonShape = RoundedCornerShape(20.dp)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(buttonShape)
+                        .background(BannerButtonFillColor)
+                        .border(1.dp, BannerButtonBorderColor, buttonShape)
+                        .clickable(
+                            enabled = !verifyingGoogle,
+                            role = Role.Button,
+                            onClick = {
+                                if (verifyingGoogle) return@clickable
+                                firebaseError = null
+                                verifyingGoogle = true
+                                scope.launch {
+                                    try {
+                                        when (val result = firebaseDelegate.signInWithGoogle(context)) {
+                                            is FirebaseGoogleSignInResult.Success -> {
+                                                firebaseAccount = result.account
+                                                authStore.setFirebaseGoogleAccount(
+                                                    result.account.uid,
+                                                    result.account.email,
+                                                    result.account.displayName,
+                                                )
+                                                if (!onMusicOrigin) {
+                                                    webView?.loadUrl(loginUrlForEmail(result.account.email))
+                                                }
+                                            }
+                                            FirebaseGoogleSignInResult.Cancelled -> Unit
+                                            is FirebaseGoogleSignInResult.Error -> {
+                                                firebaseError = result.message
+                                            }
+                                        }
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        firebaseError = e.localizedMessage ?: "Gagal verifikasi akun Google"
+                                    } finally {
+                                        verifyingGoogle = false
+                                    }
+                                }
+                            },
+                        )
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .testTag("ytmusic_firebase_google_button"),
+                ) {
+                    BasicText(
+                        text = when {
+                            verifyingGoogle -> "Memverifikasi…"
+                            firebaseAccount != null -> "Ganti Akun"
+                            else -> "Pilih Google"
+                        },
+                        style = TextStyle(
+                            color = BannerTitleColor,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        maxLines = 1,
+                    )
                 }
-
-                webView = this
-                loadUrl(if (mode == WebSessionMode.SIGN_IN) LOGIN_URL else "$MUSIC_ORIGIN/")
             }
-        },
-    )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(BannerDividerColor),
+            )
+        }
+
+        AndroidView(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            factory = { viewContext ->
+                if (mode == WebSessionMode.SIGN_IN) {
+                    BrowserSession.clearGoogleCookies()
+                } else initialCookie?.let(BrowserSession::installGoogleCookies)
+                WebView(viewContext).apply {
+                    if (mode == WebSessionMode.SIGN_IN) {
+                        clearCache(true)
+                        clearHistory()
+                        clearFormData()
+                    }
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    webChromeClient = QuietWebChromeClient()
+                    configureWebView(this)
+
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            // Reaching the Music origin only enables confirmation.
+                            // A multi-channel login can still be waiting for the
+                            // listener to choose an identity on this very page.
+                            val atMusic = url?.startsWith(MUSIC_ORIGIN) == true
+                            onMusicOrigin = atMusic
+                            currentOnPageReady(atMusic)
+                        }
+                    }
+
+                    webView = this
+                    val startUrl = if (mode == WebSessionMode.SIGN_IN) {
+                        loginUrlForEmail(firebaseAccount?.email ?: authStore.firebaseEmail)
+                    } else {
+                        "$MUSIC_ORIGIN/"
+                    }
+                    loadUrl(startUrl)
+                }
+            },
+        )
+    }
 }
 
 /**

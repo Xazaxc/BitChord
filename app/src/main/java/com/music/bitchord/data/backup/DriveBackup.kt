@@ -68,6 +68,8 @@ object DriveBackup {
         /** The Google account syncing to, or null before one is connected. */
         val account: String? = null,
         val accountName: String? = null,
+        /** Authenticated Firebase Auth UID linked to this Google backup account. */
+        val firebaseUid: String? = null,
         val frequency: BackupFrequency = BackupFrequency.DAILY,
         /** Also over mobile data; off, the schedule waits for Wi-Fi. */
         val overCellular: Boolean = false,
@@ -111,6 +113,7 @@ object DriveBackup {
     private const val PREFS = "bitchord_drive_backup"
     private const val KEY_ACCOUNT = "account"
     private const val KEY_ACCOUNT_NAME = "account_name"
+    private const val KEY_FIREBASE_UID = "firebase_uid"
     private const val KEY_FREQUENCY = "frequency"
     private const val KEY_CELLULAR = "over_cellular"
     private const val KEY_LAST_SYNC = "last_sync_at"
@@ -153,6 +156,7 @@ object DriveBackup {
      * front and it is more than half a day old.
      */
     fun init(app: Application) {
+        DriveAuth.registerFirebaseBridge()
         prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         _settings.value = read()
         if (_settings.value.identity.installId.isEmpty()) {
@@ -208,13 +212,52 @@ object DriveBackup {
     // ---- Account ------------------------------------------------------------
 
     /**
-     * The first half of connecting: a token straight away if this phone has
-     * already granted one, or the consent sheet for the screen to show.
+     * Silently restores an already-authorized Firebase Google session on screen
+     * open via Credential Manager's [GetGoogleIdOption] without showing a prompt
+     * if no authorized credential exists.
      */
-    suspend fun beginSignIn(context: Context): DriveAuth.Outcome =
-        DriveAuth.authorize(context, _settings.value.account)
+    suspend fun tryRestoreFirebaseSession(context: Context): DriveAuth.FirebaseGoogleAccount? {
+        val restored = DriveAuth.attemptAutoSignIn(context) ?: return null
+        if (_settings.value.firebaseUid != restored.uid) {
+            save {
+                it.copy(
+                    firebaseUid = restored.uid,
+                    accountName = it.accountName ?: restored.displayName,
+                )
+            }
+        }
+        return restored
+    }
 
-    /** The second half, once the sheet has been answered. */
+    /**
+     * Step 1 of connecting Google Drive: interactively authenticates the user's
+     * Google account with Firebase Authentication via Jetpack Credential Manager.
+     */
+    suspend fun signInWithFirebase(context: Context): DriveAuth.SignInResult {
+        val result = DriveAuth.signInWithGoogle(context)
+        if (result is DriveAuth.SignInResult.Success) {
+            save {
+                it.copy(
+                    firebaseUid = result.account.uid,
+                    accountName = result.account.displayName ?: it.accountName,
+                )
+            }
+        }
+        return result
+    }
+
+    /**
+     * Step 2 of connecting: requests a `drive.appdata` OAuth access token for the
+     * Firebase-authenticated account (or existing Drive account), or returns the
+     * Play Services consent sheet for the screen to launch.
+     */
+    suspend fun beginSignIn(context: Context, preferredAccount: String? = null): DriveAuth.Outcome =
+        DriveAuth.authorize(
+            context,
+            preferredAccount ?: DriveAuth.currentFirebaseAccount()?.email ?: _settings.value.account,
+        )
+
+    /** Finishes OAuth consent once the system sheet returns. */
     suspend fun finishSignIn(context: Context, data: Intent?) {
         when (val outcome = DriveAuth.fromIntent(context, data)) {
             is DriveAuth.Outcome.Granted -> signedIn(context, outcome.accessToken)
@@ -228,12 +271,16 @@ object DriveBackup {
      * screen asks which it is.
      */
     suspend fun signedIn(context: Context, token: String) {
-        val profile = DriveApi.profile(token)
-        val email = profile.email ?: error("Couldn't tell which Google account that was")
+        val firebaseUser = DriveAuth.currentFirebaseAccount()
+        val profile = runCatching { DriveApi.profile(token) }.getOrNull()
+        val email = profile?.email ?: firebaseUser?.email
+            ?: error("Couldn't tell which Google account that was")
+        val displayName = profile?.name ?: firebaseUser?.displayName
         save {
             it.copy(
                 account = email,
-                accountName = profile.name,
+                accountName = displayName,
+                firebaseUid = firebaseUser?.uid ?: it.firebaseUid,
                 needsSignIn = false,
                 // An error that was only the lost grant is answered by this.
                 lastError = if (it.needsSignIn) null else it.lastError,
@@ -244,9 +291,14 @@ object DriveBackup {
         if (_settings.value.needsDevice && found.isEmpty()) chooseNewDevice(context)
     }
 
-    /** Forgets the account and withdraws the grant. Everything in Drive stays. */
+    /**
+     * Forgets the account, withdraws the Drive grant, and signs out of Firebase
+     * Auth & Credential Manager. Everything in Drive stays.
+     */
     fun disconnect(context: Context) {
-        val account = _settings.value.account ?: return
+        val account = _settings.value.account
+        val hasFirebase = _settings.value.firebaseUid != null || DriveAuth.currentFirebaseAccount() != null
+        if (account == null && !hasFirebase) return
         save {
             Settings(
                 frequency = it.frequency,
@@ -257,7 +309,13 @@ object DriveBackup {
         _devices.value = Devices.Unknown
         PeerListening.clear()
         ListeningStats.peersChanged()
-        scope.launch { DriveAuth.revoke(context.applicationContext, account) }
+        scope.launch {
+            if (account != null) {
+                DriveAuth.revoke(context.applicationContext, account)
+            } else {
+                DriveAuth.signOutFirebase(context.applicationContext)
+            }
+        }
     }
 
     // ---- Devices ------------------------------------------------------------
@@ -513,6 +571,7 @@ object DriveBackup {
     private fun read(): Settings = Settings(
         account = prefs.getString(KEY_ACCOUNT, null),
         accountName = prefs.getString(KEY_ACCOUNT_NAME, null),
+        firebaseUid = prefs.getString(KEY_FIREBASE_UID, null),
         frequency = prefs.getString(KEY_FREQUENCY, null)
             ?.let { name -> BackupFrequency.entries.firstOrNull { it.name == name } }
             ?: BackupFrequency.DAILY,
@@ -536,6 +595,7 @@ object DriveBackup {
         prefs.edit {
             putString(KEY_ACCOUNT, s.account)
             putString(KEY_ACCOUNT_NAME, s.accountName)
+            putString(KEY_FIREBASE_UID, s.firebaseUid)
             putString(KEY_FREQUENCY, s.frequency.name)
             putBoolean(KEY_CELLULAR, s.overCellular)
             putLong(KEY_LAST_SYNC, s.lastSyncAt)

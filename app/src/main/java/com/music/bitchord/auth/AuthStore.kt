@@ -112,6 +112,46 @@ class AuthStore(context: Context) {
     val isSignedIn: Boolean
         get() = activeSession?.cookie?.let { hasApiSid(it) } == true
 
+    /**
+     * Verified Google account identity from Firebase Authentication (Jetpack
+     * Credential Manager). Stored separately from YouTube Music WebView cookies
+     * so initial account selection and Drive Backup never conflict with Innertube
+     * cookie sessions.
+     */
+    var firebaseUid: String?
+        get() = prefs.getString(KEY_FIREBASE_UID, null)
+        set(value) = prefs.edit().apply {
+            if (value.isNullOrBlank()) remove(KEY_FIREBASE_UID) else putString(KEY_FIREBASE_UID, value)
+        }.apply()
+
+    var firebaseEmail: String?
+        get() = prefs.getString(KEY_FIREBASE_EMAIL, null)
+        set(value) = prefs.edit().apply {
+            if (value.isNullOrBlank()) remove(KEY_FIREBASE_EMAIL) else putString(KEY_FIREBASE_EMAIL, value)
+        }.apply()
+
+    var firebaseDisplayName: String?
+        get() = prefs.getString(KEY_FIREBASE_DISPLAY_NAME, null)
+        set(value) = prefs.edit().apply {
+            if (value.isNullOrBlank()) remove(KEY_FIREBASE_DISPLAY_NAME) else putString(KEY_FIREBASE_DISPLAY_NAME, value)
+        }.apply()
+
+    fun setFirebaseGoogleAccount(uid: String?, email: String?, displayName: String?) {
+        prefs.edit().apply {
+            if (uid.isNullOrBlank()) remove(KEY_FIREBASE_UID) else putString(KEY_FIREBASE_UID, uid)
+            if (email.isNullOrBlank()) remove(KEY_FIREBASE_EMAIL) else putString(KEY_FIREBASE_EMAIL, email)
+            if (displayName.isNullOrBlank()) remove(KEY_FIREBASE_DISPLAY_NAME) else putString(KEY_FIREBASE_DISPLAY_NAME, displayName)
+        }.apply()
+    }
+
+    fun clearFirebaseGoogleAccount() {
+        prefs.edit()
+            .remove(KEY_FIREBASE_UID)
+            .remove(KEY_FIREBASE_EMAIL)
+            .remove(KEY_FIREBASE_DISPLAY_NAME)
+            .apply()
+    }
+
     /** The Discord account's bearer token. See DiscordRPC for why a user token. */
     var discordToken: String?
         get() = prefs.getString(KEY_DISCORD_TOKEN, null)
@@ -241,6 +281,7 @@ class AuthStore(context: Context) {
             .remove(KEY_ACTIVE_ACCOUNT).remove(KEY_ACTIVE_PROFILE).apply()
         clearChannel()
         clearTransition()
+        clearFirebaseGoogleAccount()
         // The in-app browser keeps its own copy of the Google login, and a
         // sign-out that leaves it in place is not one: the next sign-in is
         // waved straight through as the account just signed out of, with no
@@ -285,6 +326,38 @@ class AuthStore(context: Context) {
         private const val KEY_DISCORD_TOKEN = "discord_token"
         private const val KEY_WEBDAV_PASSWORD = "webdav_password"
         private const val KEY_SMB_PASSWORD = "smb_password"
+        private const val KEY_FIREBASE_UID = "firebase_google_uid"
+        private const val KEY_FIREBASE_EMAIL = "firebase_google_email"
+        private const val KEY_FIREBASE_DISPLAY_NAME = "firebase_google_display_name"
         private const val SETTING_PREFIX = "setting."
     }
+}
+
+/** Lightweight Firebase Google identity shared across `:app` and `:tv` without Firebase imports. */
+data class FirebaseGoogleAccountInfo(
+    val uid: String,
+    val email: String,
+    val displayName: String?,
+)
+
+sealed interface FirebaseGoogleSignInResult {
+    data class Success(val account: FirebaseGoogleAccountInfo) : FirebaseGoogleSignInResult
+    data object Cancelled : FirebaseGoogleSignInResult
+    data class Error(val message: String) : FirebaseGoogleSignInResult
+}
+
+interface FirebaseGoogleSignInDelegate {
+    fun currentAccount(): FirebaseGoogleAccountInfo?
+    suspend fun attemptAutoSignIn(context: Context): FirebaseGoogleAccountInfo?
+    suspend fun signInWithGoogle(context: Context): FirebaseGoogleSignInResult
+}
+
+/**
+ * Runtime hook populated by `:app`'s [com.music.bitchord.data.backup.DriveAuth]
+ * during [com.music.bitchord.data.backup.DriveBackup.init]. Left null on `:tv`
+ * so `YtMusicLoginScreen` compiles cleanly without Firebase or Drive dependencies.
+ */
+object FirebaseGoogleSignInBridge {
+    @Volatile
+    var delegate: FirebaseGoogleSignInDelegate? = null
 }
