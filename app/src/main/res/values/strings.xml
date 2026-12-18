@@ -896,6 +896,8 @@
         <item quantity="other">%1$s songs</item>
     </plurals>
     <string name="all_audio_folders">All audio folders</string>
+    <string name="dont_suggest_artist">Don\'t suggest %1$s</string>
+    <string name="artist_hidden_from_recs">%1$s hidden from recommendations</string>
     <string name="local_music_folder">Local music folder</string>
     <string name="sort_music">Sort music</string>
     <string name="sort_title_ascending">Alphabetical (A to Z)</string>

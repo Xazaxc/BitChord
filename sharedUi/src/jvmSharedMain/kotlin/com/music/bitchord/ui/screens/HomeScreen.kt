@@ -198,7 +198,8 @@ fun HomeScreen(
     // Find Your Mood's order: shuffled anew on each launch and each pull to
     // refresh, held still while the page is scrolled or left and come back to.
     var moodSeed by rememberSaveable { mutableIntStateOf(Random.nextInt()) }
-    val rankedShelves = remember(state, chipFeed) {
+    val signalVersion by SmartRecommender.signalVersion.collectAsState()
+    val rankedShelves = remember(state, chipFeed, signalVersion) {
         val raw = (state as? UiState.Success)?.data ?: emptyList()
         if (chipFeed) raw else SmartRecommender.rankHomeShelves(raw)
     }

@@ -7,6 +7,9 @@ import com.music.bitchord.data.model.ShelfItem
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.playback.smart.TrackAnalysis
 import com.music.bitchord.playback.smart.alignTempoOctave
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
@@ -109,6 +112,9 @@ object SmartRecommender {
     )
 
     private val sessionSignalsLock = Any()
+    private val _signalVersion = MutableStateFlow(0)
+    /** Increments on every play, like, skip, block, or account taste sync so Home & Radio auto-refresh live. */
+    val signalVersion: StateFlow<Int> = _signalVersion.asStateFlow()
     private val artistAffinity = mutableMapOf<String, Double>()
     private val artistSkips = mutableMapOf<String, Int>()
     private val likedIds = mutableSetOf<String>()
@@ -124,12 +130,53 @@ object SmartRecommender {
             blockedArtists += key
             artistAffinity.remove(key)
         }
+        _signalVersion.value++
     }
 
     fun unblockArtist(artist: String) = synchronized(sessionSignalsLock) {
         for (key in QueueBuilder.artistSet(artist)) {
             blockedArtists -= key
         }
+        _signalVersion.value++
+    }
+
+    fun recentPlayedSongs(): List<Song> = synchronized(sessionSignalsLock) {
+        recentSeeds.toList().reversed()
+    }
+
+    fun recordLikeId(videoId: String) = synchronized(sessionSignalsLock) {
+        likedIds += videoId
+        skippedIds -= videoId
+        _signalVersion.value++
+    }
+
+    fun recordSkipId(videoId: String) = synchronized(sessionSignalsLock) {
+        skippedIds += videoId
+        likedIds -= videoId
+        _signalVersion.value++
+    }
+
+    /** Seeds BitChord's taste graph immediately from the signed-in account's liked songs/playlists. */
+    fun seedAccountTaste(songs: List<Song>) = synchronized(sessionSignalsLock) {
+        if (songs.isEmpty()) return@synchronized
+        var changed = false
+        for (song in songs.take(40)) {
+            if (isArtistBlocked(song.artist)) continue
+            if (likedIds.add(song.videoId)) changed = true
+            for (artist in QueueBuilder.artistSet(song.artist)) {
+                val prev = artistAffinity[artist] ?: 0.0
+                val next = min(5.0, prev + 0.85)
+                if (next != prev) {
+                    artistAffinity[artist] = next
+                    changed = true
+                }
+            }
+            if (recentSeeds.size < MAX_RECENT_SEEDS && recentSeeds.none { it.videoId == song.videoId }) {
+                recentSeeds.addLast(song)
+                changed = true
+            }
+        }
+        if (changed) _signalVersion.value++
     }
 
     fun isArtistBlocked(artist: String): Boolean = synchronized(sessionSignalsLock) {
@@ -210,6 +257,7 @@ object SmartRecommender {
             if (recentSeeds.size >= MAX_RECENT_SEEDS) recentSeeds.removeFirst()
             recentSeeds.addLast(song)
         }
+        _signalVersion.value++
     }
 
     /** Records an early skip on [song], reducing similar recommendations this session. */
@@ -582,8 +630,10 @@ object SmartRecommender {
         if (shelves.isEmpty()) return shelves
         val mood = detectTimeMood()
         val scoredShelves = shelves.mapNotNull { shelf ->
+            if (isRegionalClutter(shelf.title, signals)) return@mapNotNull null
             val filteredItems = shelf.items.filterNot { item ->
-                isArtistBlocked(item.subtitle) || isArtistBlocked(item.title)
+                isArtistBlocked(item.subtitle) || isArtistBlocked(item.title) ||
+                    isRegionalClutter("${item.title} ${item.subtitle}", signals)
             }
             if (filteredItems.isEmpty()) return@mapNotNull null
 
@@ -701,7 +751,10 @@ object SmartRecommender {
         if (mixes.isEmpty()) return mixes
         val mood = detectTimeMood()
         return mixes
-            .filterNot { isArtistBlocked(it.item.subtitle) || isArtistBlocked(it.item.title) }
+            .filterNot {
+                isArtistBlocked(it.item.subtitle) || isArtistBlocked(it.item.title) ||
+                    isRegionalClutter("${it.englishTitle} ${it.item.title} ${it.item.subtitle}", signals)
+            }
             .mapIndexed { idx, mix ->
                 val score = scoreShelfItem(mix.item, idx, mixes.size, signals, mood) +
                     timeTitleBonus(mix.englishTitle, mood)
@@ -752,6 +805,18 @@ object SmartRecommender {
             TimeMood.LATE_NIGHT -> if ("night" in lower || "sleep" in lower || "chill" in lower || "sad" in lower || "ambient" in lower || "lo-fi" in lower) 0.6 else 0.0
         }
     }
+
+    private fun isRegionalClutter(text: String, signals: TasteSignals): Boolean {
+        if (!REGIONAL_CLUTTER.containsMatchIn(text)) return false
+        val artists = QueueBuilder.artistSet(text)
+        // Allow only if the user explicitly has positive affinity for this artist.
+        return artists.none { (signals.affinityArtists[it] ?: 0.0) > 0.5 }
+    }
+
+    private val REGIONAL_CLUTTER = Regex(
+        """\b(?:dangdut|koplo|campursari|monsoon\s+melancholy|monsoon|bhojpuri|bhangra|tarling|jaipong)\b""",
+        RegexOption.IGNORE_CASE,
+    )
 
     private val VARIANT_NOISE = Regex(
         """\b(?:karaoke|instrumental|acapella|a\s*capella|sped\s*up|nightcore|slowed|reverb|8d\s*audio|bass\s*boosted|ringtone|acoustic\s+cover|cover\s+by)\b""",

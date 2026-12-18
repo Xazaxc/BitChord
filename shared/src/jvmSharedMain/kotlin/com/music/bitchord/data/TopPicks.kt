@@ -736,15 +736,7 @@ object TopPicks {
     fun moodStation(mood: TopPickMood, hints: List<String> = regionHints()): TopPick =
         TopPick(kind = TopPickKind.MOOD, mood = mood, hints = hints)
 
-    fun regionHints(): List<String> = when (Locale.getDefault().country) {
-        "IN" -> listOf("bollywood", "indian", "hindi", "punjabi", "desi")
-        "PK" -> listOf("pakistani", "urdu", "punjabi")
-        "KR" -> listOf("k-pop", "korean")
-        "JP" -> listOf("j-pop", "japanese")
-        "BR" -> listOf("brazil", "sertanejo", "funk")
-        "MX", "ES", "AR", "CO", "CL", "PE" -> listOf("latin", "latino", "reggaeton")
-        else -> emptyList()
-    }
+    fun regionHints(): List<String> = emptyList()
 
     private val YEAR = Regex("""\b(19|20)\d{2}\b""")
     private val SINGLE = Regex("""\b(Single|EP)\b""")

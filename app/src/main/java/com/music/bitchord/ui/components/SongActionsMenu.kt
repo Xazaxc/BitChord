@@ -400,13 +400,13 @@ fun SongActionsMenu(
             val ctx = LocalContext.current
             ActionRow(
                 icon = SfIcons.Warning,
-                label = "Jangan rekomendasikan ${song.artist}",
+                label = stringResource(R.string.dont_suggest_artist, song.artist),
                 accent = palette.accent,
             ) {
                 com.music.bitchord.playback.SmartRecommender.blockArtist(song.artist)
                 android.widget.Toast.makeText(
                     ctx,
-                    "${song.artist} disembunyikan dari rekomendasi",
+                    ctx.getString(R.string.artist_hidden_from_recs, song.artist),
                     android.widget.Toast.LENGTH_SHORT,
                 ).show()
             }

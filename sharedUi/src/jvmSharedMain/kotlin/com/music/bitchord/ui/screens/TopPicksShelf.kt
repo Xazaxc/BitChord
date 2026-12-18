@@ -1588,18 +1588,27 @@ internal fun FindYourMoodShelf(
                         initialFirstVisibleItemIndex = if (rowIndex == 1) (rowMoods.size - 1).coerceAtLeast(0) else 0,
                     )
                     var lastTouchAt by remember { mutableStateOf(0L) }
-                    LaunchedEffect(rowState, rowIndex, rowMoods.size) {
+                    LaunchedEffect(rowState, rowIndex) {
                         var direction = if (rowIndex == 0) 1f else -1f
                         while (true) {
                             kotlinx.coroutines.delay(16L)
                             val now = System.currentTimeMillis()
-                            if (!rowState.isScrollInProgress && now - lastTouchAt > 1200L) {
+                            if (!rowState.isScrollInProgress && now - lastTouchAt > 400L) {
                                 if (direction > 0f && !rowState.canScrollForward) {
                                     direction = -1f
                                 } else if (direction < 0f && !rowState.canScrollBackward) {
                                     direction = 1f
                                 }
-                                rowState.scrollBy(direction * 0.85f)
+                                val moved = try {
+                                    rowState.scrollBy(direction * 0.9f)
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (_: Throwable) {
+                                    0f
+                                }
+                                if (moved == 0f) {
+                                    direction = -direction
+                                }
                             }
                         }
                     }

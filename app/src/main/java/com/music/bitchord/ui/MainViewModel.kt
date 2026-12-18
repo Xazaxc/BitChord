@@ -781,6 +781,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (previous == status) return
         LikeState.set(videoId, status)
         com.music.bitchord.connect.LanConnect.announceLike(videoId, status)
+        when (status) {
+            LikeStatus.LIKE -> com.music.bitchord.playback.SmartRecommender.recordLikeId(videoId)
+            LikeStatus.DISLIKE -> com.music.bitchord.playback.SmartRecommender.recordSkipId(videoId)
+            LikeStatus.INDIFFERENT -> Unit
+        }
+        val hasCookie = Innertube.cookie?.let { AuthStore.hasApiSid(it) } == true
+        if (!hasCookie) {
+            // Firebase + OAuth session without SAPISID cookie: keep the like locally & update recommendations.
+            libraryStale = true
+            if (status != LikeStatus.LIKE) dropFromLikedLists(videoId)
+            return
+        }
         viewModelScope.launch {
             YtMusicRepository.rate(videoId, status).fold(
                 onSuccess = {
@@ -1679,6 +1691,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         startSearchPipeline()
         startSuggestPipeline()
         startTypeaheadMediaPipeline()
+        // Auto-refresh Radio & Top Picks whenever the user plays, likes, skips, or blocks an artist.
+        viewModelScope.launch {
+            com.music.bitchord.playback.SmartRecommender.signalVersion
+                .drop(1)
+                .debounce(5_000L)
+                .collect {
+                    if (_signedIn.value) {
+                        loadMixes()
+                        loadTopPicks(listenerKey(), rebuild = true)
+                    }
+                }
+        }
         loadHome()
         // Explore waits for its tab (see [onExploreShown]): its category list
         // and the dozen-odd artwork browses after it went out at launch with
@@ -1902,7 +1926,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun fetchMixes(identity: String?) {
         val smartMixes = runCatching {
-            val recent = YtMusicRepository.homeRecentlyPlayed().getOrNull()?.items.orEmpty()
+            val ytRecent = YtMusicRepository.homeRecentlyPlayed().getOrNull()?.items.orEmpty()
                 .mapNotNull { item ->
                     item.videoId?.let { vid ->
                         Song(
@@ -1914,6 +1938,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                 }
+            val sessionRecent = com.music.bitchord.playback.SmartRecommender.recentPlayedSongs()
+            val likedRecent = (_library.value as? UiState.Success)?.data?.likedSongs.orEmpty()
+            var recent = (sessionRecent + likedRecent + ytRecent).distinctBy { it.videoId }
+            if (recent.size < 4) {
+                val globalSeeds = YtMusicRepository.search("top global pop hits", SearchFilter.SONGS)
+                    .getOrNull()
+                    .orEmpty()
+                    .mapNotNull {
+                        when (it) {
+                            is SearchResult.TopTrack -> it.song
+                            is SearchResult.Track -> it.song
+                            is SearchResult.Browse -> null
+                        }
+                    }
+                recent = (recent + globalSeeds).distinctBy { it.videoId }
+            }
             val generated = com.music.bitchord.playback.SmartRecommender.buildDailyMixes(recent) +
                 com.music.bitchord.playback.SmartRecommender.buildDynamicPlaylists(
                     recent,
@@ -1934,13 +1974,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }.getOrDefault(emptyList())
 
-        val state: UiState<List<KeyedMix>> = YtMusicRepository.mixedForYouKeyed().fold(
-            onSuccess = { UiState.Success(smartMixes + it) },
-            onFailure = {
-                if (smartMixes.isNotEmpty()) UiState.Success(smartMixes)
-                else UiState.Error(it.friendly())
-            },
-        )
+        val ytMixes = YtMusicRepository.mixedForYouKeyed().getOrNull().orEmpty()
+        val combined = smartMixes + ytMixes
+        val state: UiState<List<KeyedMix>> = if (combined.isNotEmpty()) {
+            UiState.Success(combined)
+        } else {
+            UiState.Success(emptyList())
+        }
         // A switch while this was in flight has already asked for the new
         // listener's; this answer is for someone who is no longer here.
         if (identity == listenerKey()) _mixes.value = state
@@ -2412,6 +2452,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 oauthResult.fold(
                     onSuccess = { page ->
+                        if (page.likedSongs.isNotEmpty()) {
+                            page.likedSongs.forEach { LikeState.set(it.videoId, LikeStatus.LIKE) }
+                            com.music.bitchord.playback.SmartRecommender.seedAccountTaste(page.likedSongs)
+                            loadMixes()
+                            loadTopPicks(identity, rebuild = true)
+                        }
                         if (page.isEmpty) UiState.Error(text(R.string.library_empty))
                         else UiState.Success(page)
                     },

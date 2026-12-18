@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -97,7 +98,8 @@ fun MixesScreen(
     /** Holding a card: the playlist menu, as on Home. */
     onItemLongPress: ((ShelfItem) -> Unit)? = null,
 ) {
-    val sections = remember(state) {
+    val signalVersion by SmartRecommender.signalVersion.collectAsState()
+    val sections = remember(state, signalVersion) {
         (state as? UiState.Success)?.data
             ?.let { SmartRecommender.rankMixes(it) }
             ?.let(::groupMixes)
