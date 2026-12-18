@@ -474,6 +474,11 @@ dependencies {
     // ---- Google Drive backup ----
     // The TV compiles the phone's sources, which include
     // com.music.bitchord.data.backup.DriveAuth; same dependency as the phone.
+    implementation(platform("com.google.firebase:firebase-bom:34.10.0"))
+    implementation("com.google.firebase:firebase-auth")
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("com.google.android.gms:play-services-auth:21.3.0")
 
     testImplementation("junit:junit:4.13.2")

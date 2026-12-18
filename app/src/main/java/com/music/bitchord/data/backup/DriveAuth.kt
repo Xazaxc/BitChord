@@ -272,7 +272,10 @@ object DriveAuth {
     }
 
     private fun resolveWebClientId(context: Context): String? =
-        runCatching { context.getString(R.string.default_web_client_id) }
+        runCatching {
+            val id = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+            if (id != 0) context.getString(id) else null
+        }
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
 
