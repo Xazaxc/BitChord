@@ -67,12 +67,15 @@ class HiResEnhancerProcessor : FloatAudioProcessor {
                 hsY2[ch] = hsY1[ch]
                 hsY1[ch] = y0
 
-                // 2. Gentle micro-harmonic warmth + soft-knee peak guard
-                val warmed = y0 + 0.035f * (y0 - y0 * y0 * y0 * 0.33f)
-                data[idx] = if (warmed > 0.92f || warmed < -0.92f) {
-                    tanh(warmed.toDouble()).toFloat()
+                // 2. Continuous C1-smooth soft-knee peak guard (zero step discontinuity)
+                val absY = kotlin.math.abs(y0)
+                val threshold = 0.90f
+                data[idx] = if (absY > threshold) {
+                    val excess = (absY - threshold) / (1f - threshold)
+                    val shaped = threshold + (1f - threshold) * tanh(excess.toDouble()).toFloat()
+                    if (y0 >= 0f) shaped else -shaped
                 } else {
-                    warmed
+                    y0
                 }
                 idx++
             }

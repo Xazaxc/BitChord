@@ -8316,7 +8316,8 @@ class PlaybackService : MediaLibraryService() {
             // the whole session, while the transition filter belongs to
             // one handoff and has to have the last word on it.
             val enhancer = com.music.bitchord.playback.audio.HiResEnhancerProcessor().apply {
-                enabled = AppSettings.autoLossless.value
+                // Keep disabled by default so audio stays 100% clean & bit-exact when EQ is off.
+                enabled = false
             }
             karaoke.dspFallbackEnabled = true
             val dspChain = DspChain(spatial, equalizer, transition, loudness, karaoke, enhancer)

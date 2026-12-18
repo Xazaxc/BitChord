@@ -3,6 +3,7 @@ package com.music.bitchord.ui.screens
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1619,7 +1620,7 @@ internal fun FindYourMoodShelf(
                             MoodCompactTile(
                                 mood = mood,
                                 onClick = onClick,
-                                modifier = Modifier.width(192.dp),
+                                modifier = Modifier.width(196.dp),
                             )
                         }
                     }
@@ -1657,7 +1658,7 @@ fun MoodGridPage(
     }
 }
 
-/** Liquid Glass horizontal mood pill for [FindYourMoodShelf] with ambient mood glow & zero overlap. */
+/** Vibrant Apple-style mood capsule for [FindYourMoodShelf] built directly from each mood's own palette & animated emblem. */
 @Composable
 private fun MoodCompactTile(
     mood: TopPickMood,
@@ -1665,38 +1666,64 @@ private fun MoodCompactTile(
     modifier: Modifier = Modifier,
 ) {
     val title = stringResource(mood.titleRes())
-    val shape = RoundedCornerShape(18.dp)
+    val style = mood.style()
+    val shape = RoundedCornerShape(24.dp)
+    val cardBrush = remember(mood) {
+        Brush.linearGradient(
+            colors = listOf(
+                style.background,
+                androidx.compose.ui.graphics.lerp(style.background, style.stroke, 0.26f),
+            ),
+        )
+    }
     Box(
         modifier = modifier
-            .height(60.dp)
+            .height(64.dp)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
-            .thumbnailBorder(shape)
+            .background(cardBrush)
+            .border(1.dp, style.stroke.copy(alpha = 0.42f), shape)
             .clickable { onClick(mood, title) },
     ) {
-        // Subtle full-bleed ambient animated mood glow behind the frosted pill
-        Box(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 0.24f }) {
-            MoodArt(mood, mood.style(), Modifier.fillMaxSize(), square = false, still = false)
-        }
+        // Subtle luminous sheen on top edge for depth without stiff boxy borders
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.14f),
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.16f),
+                        ),
+                    ),
+                ),
+        )
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
         ) {
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .thumbnailBorder(RoundedCornerShape(12.dp)),
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.18f)),
             ) {
-                MoodArt(mood, mood.style(), Modifier.fillMaxSize(), square = true, still = false)
+                MoodArt(mood, style, Modifier.fillMaxSize(), square = true, still = false)
             }
-            Spacer(Modifier.width(11.dp))
+            Spacer(Modifier.width(12.dp))
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onBackground,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    shadow = androidx.compose.ui.graphics.Shadow(
+                        color = Color.Black.copy(alpha = 0.35f),
+                        offset = androidx.compose.ui.geometry.Offset(0f, 1.5f),
+                        blurRadius = 4f,
+                    ),
+                ),
+                color = Color.White,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
