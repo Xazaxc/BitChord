@@ -174,7 +174,8 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         )
     }
 
-    override fun showsMusicVideoPicture(videoId: String): Boolean = MusicOnlyPlayback.showsPicture(videoId)
+    override fun showsMusicVideoPicture(videoId: String): Boolean =
+        MusicOnlyPlayback.showsPicture(videoId) && !MusicVideoEngine.hasNoPicture(videoId)
 
     override val musicVideoAspect: StateFlow<Float> get() = MusicVideoEngine.aspect
 

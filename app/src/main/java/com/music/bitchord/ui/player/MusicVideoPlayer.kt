@@ -331,11 +331,14 @@ object MusicVideoEngine {
         }
     }
 
-    /** The track the picture should be of: the controller's, when it is a music video. */
+    /** True once a track was probed and confirmed to have no video stream. */
+    fun hasNoPicture(videoId: String): Boolean = videoId in noPicture
+
+    /** The track the picture should be of: the controller's, when it is a music video or video podcast. */
     private fun wanted(): Song? {
         val song = controller?.currentMediaItem?.toSong() ?: return null
         return song.takeIf {
-            it.isVideo && it.videoId !in noPicture && MusicOnlyPlayback.showsPicture(it.videoId)
+            (it.isVideo || it.isPodcast) && it.videoId !in noPicture && MusicOnlyPlayback.showsPicture(it.videoId)
         }
     }
 

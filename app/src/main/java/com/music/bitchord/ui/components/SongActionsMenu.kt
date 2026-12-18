@@ -409,6 +409,22 @@ fun SongActionsMenu(
                     accent = palette.accent,
                 ) { pickingSleepTimer = true }
             }
+            if (song.isPodcast) {
+                var speed by remember {
+                    mutableStateOf(com.music.bitchord.playback.PodcastStateStore.podcastSpeed)
+                }
+                val speeds = listOf(1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+                ActionRow(
+                    icon = SfIcons.Sliders,
+                    label = "Kecepatan Podcast",
+                    value = "${speed}x",
+                    accent = palette.accent,
+                ) {
+                    val next = speeds[(speeds.indexOfFirst { kotlin.math.abs(it - speed) < 0.05f } + 1) % speeds.size]
+                    com.music.bitchord.playback.PodcastStateStore.setPodcastSpeed(next)
+                    speed = next
+                }
+            }
             // The same popup "Mixing" opens mid-blend, on the transition
             // still to come.
             onAutomixOverview?.let {
