@@ -111,12 +111,23 @@ object YtMusicRepository {
 
     /** Extra Play shelves are independently fetchable so each can appear as soon as it arrives. */
     suspend fun homeSupplement(browseId: String): Result<List<HomeShelf>> = call("home:$browseId") {
-        shelvesOf(browseId)
+        shelvesOf(browseId).mapNotNull { shelf ->
+            val filtered = shelf.items.filterNot { item ->
+                CHART_NOISE_REGEX.containsMatchIn(item.title) ||
+                    CHART_NOISE_REGEX.containsMatchIn(item.subtitle)
+            }
+            if (filtered.isEmpty()) null else shelf.copy(items = filtered)
+        }
     }
+
+    private val CHART_NOISE_REGEX = Regex(
+        """\b(?:koplo|dangdut|campursari|orkes|organ\s+tunggal|live\s+music\s+pantura|karaoke|sped\s*up|slowed\s*\+?\s*reverb|jedag\s+jedug|dj\s+remix\s+full\s+bass)\b""",
+        RegexOption.IGNORE_CASE,
+    )
 
     val HOME_SUPPLEMENT_BROWSE_IDS = listOf(
         "FEmusic_new_releases",
-        "FEmusic_explore",
+        "FEmusic_charts",
     )
 
     /**

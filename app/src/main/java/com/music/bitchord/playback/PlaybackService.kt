@@ -2849,6 +2849,7 @@ class PlaybackService : MediaLibraryService() {
                 existing = listOf(radioSeed),
                 seedSong = radioSeed,
                 limit = INITIAL_STATION_TRACKS,
+                analysisFor = { id -> trackAnalyzer.analysisFor(id) },
             ).getOrElse {
                 TrackLog.w(
                     "BitChord",
@@ -4381,7 +4382,12 @@ class PlaybackService : MediaLibraryService() {
                     val at = activePlayer.currentMediaItemIndex - seedBack
                     if (at >= 0) activePlayer.getMediaItemAt(at).toSong() else current
                 }
-                val result = loadAutoplayTracks(existing, seedSong, remaining)
+                val result = loadAutoplayTracks(
+                    existing = existing,
+                    seedSong = seedSong,
+                    limit = remaining,
+                    analysisFor = { id -> trackAnalyzer.analysisFor(id) },
+                )
                 val resolved = result.getOrElse {
                     TrackLog.w(
                         "BitChord",

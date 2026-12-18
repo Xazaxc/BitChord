@@ -143,7 +143,15 @@ suspend fun loadAutoplayTracks(
     )
     if (extra.isEmpty()) return@coroutineScope Result.success(emptyList())
 
-    Result.success(extra.map {
+    // Combine AutoMix with Spotify-style queue flow: when AutoMix is active,
+    // sequence upcoming tracks by BPM, harmonic key, and energy continuity.
+    val sequenced = if (extra.size > 1 && com.music.bitchord.data.settings.AppSettings.smartFadeEnabled.value) {
+        SmartRecommender.orderPlaylistByBpmAndFlow(seedSong, extra, analysisFor)
+    } else {
+        extra
+    }
+
+    Result.success(sequenced.map {
         it.copy(
             radioName = seedSong.radioName,
             playbackSource = seedSong.playbackSource,
