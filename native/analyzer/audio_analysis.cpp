@@ -326,7 +326,7 @@ void AnalyzeKeyAndTimbre(
   std::vector<EnergyPoint>& vocal_frames
 ) {
   constexpr size_t frame_size = 4096;
-  const size_t hop_size = std::max<size_t>(frame_size, sample_rate * 0.65);
+  const size_t hop_size = std::max<size_t>(frame_size, static_cast<size_t>(sample_rate * 0.5));
   const size_t first_sample = std::min(samples.size(), static_cast<size_t>(start_time * sample_rate));
   const size_t final_sample = std::min(samples.size(), static_cast<size_t>(end_time * sample_rate));
   std::array<double, 12> chroma{};
@@ -405,25 +405,44 @@ void AnalyzeKeyAndTimbre(
     "C", "C\xE2\x99\xAF", "D", "E\xE2\x99\xAD", "E", "F",
     "F\xE2\x99\xAF", "G", "A\xE2\x99\xAD", "A", "B\xE2\x99\xAD", "B"
   };
+  // Mean-centered Pearson correlation removes Krumhansl major/minor sum bias and rejects flat noise.
+  const double chroma_mean = std::accumulate(result.chroma.begin(), result.chroma.end(), 0.0) / 12.0;
+  double chroma_var = 0;
+  for (double value : result.chroma) {
+    const double d = value - chroma_mean;
+    chroma_var += d * d;
+  }
+  const double major_mean = std::accumulate(major.begin(), major.end(), 0.0) / 12.0;
+  const double minor_mean = std::accumulate(minor.begin(), minor.end(), 0.0) / 12.0;
+  double major_var = 0;
+  double minor_var = 0;
+  for (size_t i = 0; i < 12; ++i) {
+    const double dm = major[i] - major_mean;
+    const double dn = minor[i] - minor_mean;
+    major_var += dm * dm;
+    minor_var += dn * dn;
+  }
+  const double major_denom = std::sqrt(std::max(1e-12, chroma_var * major_var));
+  const double minor_denom = std::sqrt(std::max(1e-12, chroma_var * minor_var));
+
   std::vector<std::pair<double, std::string>> candidates;
   for (size_t root = 0; root < 12; ++root) {
-    double major_score = 0;
-    double minor_score = 0;
+    double major_cov = 0;
+    double minor_cov = 0;
     for (size_t pitch = 0; pitch < 12; ++pitch) {
-      major_score += result.chroma[pitch] * major[(pitch + 12 - root) % 12];
-      minor_score += result.chroma[pitch] * minor[(pitch + 12 - root) % 12];
+      const double dc = result.chroma[pitch] - chroma_mean;
+      const size_t idx = (pitch + 12 - root) % 12;
+      major_cov += dc * (major[idx] - major_mean);
+      minor_cov += dc * (minor[idx] - minor_mean);
     }
-    candidates.emplace_back(major_score, std::string(names[root]) + " major");
-    candidates.emplace_back(minor_score, std::string(names[root]) + " minor");
+    candidates.emplace_back(major_cov / major_denom, std::string(names[root]) + " major");
+    candidates.emplace_back(minor_cov / minor_denom, std::string(names[root]) + " minor");
   }
   std::sort(candidates.begin(), candidates.end(), std::greater<>());
-  if (chroma_weight > 0 && !candidates.empty()) {
+  if (chroma_weight > 0 && chroma_var > 1e-9 && !candidates.empty() && candidates[0].first > 0.0) {
     result.key = candidates[0].second;
-    result.key_confidence = Clamp(
-      (candidates[0].first - candidates[1].first) / std::max(0.01, candidates[0].first) * 4.0,
-      0,
-      1
-    );
+    const double margin = std::max(0.0, candidates[0].first - std::max(0.0, candidates[1].first));
+    result.key_confidence = Clamp(margin * 2.5 + std::max(0.0, candidates[0].first - 0.35) * 0.6, 0, 1);
   }
 
   // The track-wide summary keeps its existing meaning -- the same logistic over

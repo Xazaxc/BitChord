@@ -83,15 +83,15 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         mkdir -p release-apks
-        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit38-HP-universal.apk
-        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit38-HP-arm64.apk
-        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit38-TV-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit39-HP-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit39-HP-arm64.apk
+        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit39-TV-universal.apk
         for old in $(gh release view v1.11.1-custom --json assets -q '.assets[].name'); do
           case "$old" in
             *.apk) gh release delete-asset v1.11.1-custom "$old" --yes || true ;;
           esac
         done
         gh release edit v1.11.1-custom \
-          --title "BitChord v1.11.1 (Edit #38)" \
-          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Perbaikan error 'YouTube Music rejected the request' pada playlist publik/editorial (Chroma & lainnya) serta auto-refresh OAuth token; redesain ulang widget 4x1/4x2/2x2 (solid opaque adaptif tanpa tembus wallpaper, cover art 62dp lebih proporsional, Title & Artist 2 baris tanpa '- Topic', tombol responsif optimistik & renderSeq anti-desync); dukungan universal background Origin Island / Live Updates / dynamic media capsule di OS Android modern (tanpa label merek di UI); serta pemulihan penuh podcast (termasuk video podcast) dengan classifier pintar lagu/cover/podcast yang membuang tutorial, belajar, vlog, dan food vlog dari playlist. Untuk HP Android gunakan **BitChord-v1.11.1-Edit38-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit38-TV-universal.apk**."
+          --title "BitChord v1.11.1 (Edit #39)" \
+          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Mencakup seluruh peningkatan Edit #38 (fix playlist publik 401/403 & refresh OAuth token, redesain widget opaque 4x1/4x2/2x2 + renderSeq + tombol optimistik + hapus '- Topic', dukungan background universal Origin Island / Live Updates / dynamic media capsule, serta pemulihan penuh podcast & video podcast dengan filter ketat lagu/cover/podcast tanpa tutorial/belajar/vlog/food vlog) PLUS peningkatan analyzer native C++ (tempo_analysis.cpp interpolated octave correlation & floor 40 BPM + audio_analysis.cpp mean-centered Pearson Krumhansl key scoring bebas bias mayor & hop 0.5s). Untuk HP Android gunakan **BitChord-v1.11.1-Edit39-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit39-TV-universal.apk**."
         gh release upload v1.11.1-custom release-apks/*.apk --clobber

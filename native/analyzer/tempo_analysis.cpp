@@ -285,14 +285,21 @@ TempoResult AnalyzeTempo(
   // by a perceptual tempo prior. This can only move the reading by an octave;
   // it never overrides which lag the search actually found.
   {
-    double best_metrical = -1;
+    double best_metrical = -1.0;
     int metrical_lag = best_lag;
     for (const double ratio : {0.5, 1.0, 2.0}) {
-      const int candidate = static_cast<int>(std::lround(best_lag * ratio));
+      const double candidate_f = best_lag * ratio;
+      const int candidate = static_cast<int>(std::lround(candidate_f));
       if (candidate < minimum_lag || candidate > maximum_lag) continue;
-      const double bpm = frames_per_second * 60.0 / candidate;
-      const double score =
-        Correlation(envelope, candidate, search_limit) * MetricalPrior(bpm);
+      const int lag_lo = std::max(minimum_lag, static_cast<int>(std::floor(candidate_f)));
+      const int lag_hi = std::min(maximum_lag, lag_lo + 1);
+      const double frac = candidate_f - lag_lo;
+      const double corr =
+        Correlation(envelope, lag_lo, search_limit) * (1.0 - frac) +
+        Correlation(envelope, lag_hi, search_limit) * frac;
+      const double bpm = frames_per_second * 60.0 / candidate_f;
+      // Map normalized correlation [-1, 1] into [0, 1] so MetricalPrior never inverts negative values.
+      const double score = ((corr + 1.0) * 0.5) * MetricalPrior(bpm);
       if (score > best_metrical) {
         best_metrical = score;
         metrical_lag = candidate;
@@ -546,7 +553,7 @@ TempoResult AnalyzeTempo(
     0.0,
     1.0
   );
-  if (!std::isfinite(result.bpm) || result.bpm < 60 || result.bpm > 220) return TempoResult{};
+  if (!std::isfinite(result.bpm) || result.bpm < 40 || result.bpm > 220) return TempoResult{};
   return result;
 }
 
