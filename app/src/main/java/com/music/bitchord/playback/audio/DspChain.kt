@@ -109,6 +109,7 @@ class DspChain(
         spatial.flush()
         equalizer.flush()
         transition.flush()
+        enhancer.flush()
         loudness.flush()
     }
 
@@ -118,6 +119,7 @@ class DspChain(
         spatial.reset()
         equalizer.reset()
         transition.reset()
+        enhancer.reset()
         loudness.reset()
     }
 

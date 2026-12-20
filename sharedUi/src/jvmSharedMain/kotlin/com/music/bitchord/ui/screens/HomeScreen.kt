@@ -201,7 +201,7 @@ fun HomeScreen(
     val signalVersion by SmartRecommender.signalVersion.collectAsState()
     val rankedShelves = remember(state, chipFeed, signalVersion) {
         val raw = (state as? UiState.Success)?.data ?: emptyList()
-        if (chipFeed) raw else SmartRecommender.rankHomeShelves(raw)
+        SmartRecommender.rankHomeShelves(raw, reorderShelves = !chipFeed)
     }
     LaunchedEffect(refreshing) { if (refreshing) moodSeed = Random.nextInt() }
     // Top Picks' pictures and motion wait for the feed — see LocalArtworkImages.
@@ -353,7 +353,7 @@ private fun HomeChipRow(
 ) {
     val haptics = LocalHapticFeedback.current
     LazyRow(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
         contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
         horizontalArrangement = Arrangement.spacedBy(CHIP_SPACING),
     ) {
@@ -382,7 +382,7 @@ private fun HomeChipItem(title: String, selected: Boolean, onClick: () -> Unit) 
             .clip(ChipShape)
             .background(fill)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -394,7 +394,7 @@ private fun HomeChipItem(title: String, selected: Boolean, onClick: () -> Unit) 
     }
 }
 
-private val ChipShape = RoundedCornerShape(18.dp)
+private val ChipShape = RoundedCornerShape(8.dp)
 private val CHIP_SPACING = 8.dp
 /** The unselected chip's fill: the page's ink, faint enough to sit on the backdrop. */
 private const val CHIP_FILL_ALPHA = 0.1f

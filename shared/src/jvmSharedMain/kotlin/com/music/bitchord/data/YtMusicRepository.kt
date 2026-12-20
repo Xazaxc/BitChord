@@ -703,18 +703,23 @@ object YtMusicRepository {
      * [preferVideo] takes each song YouTube pairs with its music video as the
      * video — a station played on from a video stays videos.
      */
-    suspend fun radio(videoId: String, preferVideo: Boolean = false): Result<List<Song>> =
+    suspend fun radio(
+        videoId: String,
+        preferVideo: Boolean = false,
+        rank: Boolean = true,
+    ): Result<List<Song>> =
         call("radio:$videoId:$preferVideo") {
             val raw = InnertubeParser.parseWatchQueue(Innertube.next(videoId), preferVideo = preferVideo)
-            if (raw.size <= 2) return@call raw
+            if (!rank || raw.size <= 2) return@call raw
             val seed = raw.firstOrNull { it.videoId == videoId } ?: raw.first()
             val rest = raw.filter { it.videoId != seed.videoId }
             val ranked = com.music.bitchord.playback.SmartRecommender.rankAndSelect(
                 seedSong = seed,
                 candidates = rest,
                 existing = listOf(seed),
-                signals = com.music.bitchord.playback.SmartRecommender.snapshotSignals(),
                 limit = rest.size,
+                preferVideos = preferVideo,
+                signals = com.music.bitchord.playback.SmartRecommender.snapshotSignals(),
             )
             listOf(seed) + ranked
         }

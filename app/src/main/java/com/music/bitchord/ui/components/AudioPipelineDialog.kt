@@ -32,7 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import com.music.bitchord.playback.audio.DeviceAudioCapabilities
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -409,7 +409,13 @@ fun AudioPipelineDialog(
             } else {
                 "Flat"
             }
-            val stereoExpandText = if (spatialAudio) "250%" else "100%"
+            val trackIsDolby = nerdStats?.mimeType?.let {
+                it.equals("audio/eac3-joc", ignoreCase = true) ||
+                    it.equals("audio/eac3", ignoreCase = true) ||
+                    it.equals("audio/ac4", ignoreCase = true)
+            } == true
+            val effectiveSpatial = spatialAudio && !trackIsDolby && (nerdStats?.channels ?: 2) == 2
+            val stereoExpandText = if (effectiveSpatial) "145%" else "100%"
             val buffersText = outputStatus.bufferSize?.let { size ->
                 val rate = outputStatus.actualSampleRateHz
                 val bytesPerSample = when (outputStatus.actualEncoding) {
@@ -474,7 +480,7 @@ fun AudioPipelineDialog(
                         outputExactDetail = outputStatus.outputExactDetail,
                         loudnessActive = loudnessNormalization && outputStatus.loudnessGainDb != null,
                         eqActive = eqEnabled,
-                        spatialActive = spatialAudio,
+                        spatialActive = effectiveSpatial,
                         bluetooth = outputStatus.routeKind == AudioRouting.Kind.BLUETOOTH,
                         bluetoothCodec = outputStatus.bluetoothTelemetry?.codecName,
                     ),
@@ -508,7 +514,15 @@ fun AudioPipelineDialog(
                 stageActivationProvider = stageActivation,
                 onStageIconPositioned = onStageIconPositioned,
             ) {
+                val deviceContext = LocalContext.current
+                val capProfile = remember(deviceContext) { DeviceAudioCapabilities.detect(deviceContext) }
                 PipelineRow(stringResource(R.string.pipeline_device_name), deviceName)
+                PipelineRow("Phone Model", capProfile.deviceModel)
+                PipelineRow("Audio Engine", capProfile.badgeSummary())
+                PipelineRow(
+                    "Hardware Max",
+                    "${rateText(capProfile.maxSampleRateHz)} · ${capProfile.maxBitDepthLabel}",
+                )
                 PipelineRow("Route", outputStatus.routeKind.name)
                 PipelineRow("Transport", bitPerfect.driver.takeIf { bitPerfect.active } ?: outputStatus.transportType.label)
 

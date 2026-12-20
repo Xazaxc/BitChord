@@ -207,11 +207,18 @@ object YouTubeOAuthLibrary {
         // YouTube Data API v3 categoryId "10" is strictly Music.
         if (categoryId == "10") return true
         // Reject pure non-music topics when categoryId != 10 (vlogs/podcasts are allowed).
-        val nonMusicTopics = listOf("Video_game", "Gaming", "Sports", "Technology", "Television", "Food", "Tourism")
+        val nonMusicTopics = listOf(
+            "Video_game", "Gaming", "Sports", "Technology", "Television", "Food", "Tourism",
+            "Entertainment", "Film", "News", "Politics", "Comedy", "Beauty", "Fashion", "Auto", "Pets",
+        )
         if (topics.any { t -> nonMusicTopics.any { bad -> t.contains(bad, ignoreCase = true) } }) {
             return false
         }
-        val musicOrPodcastTopics = listOf("wikipedia.org/wiki/Music", "wikipedia.org/wiki/Song", "wikipedia.org/wiki/Album", "wikipedia.org/wiki/Musician", "wikipedia.org/wiki/Pop_music", "wikipedia.org/wiki/Hip_hop", "wikipedia.org/wiki/Rock_music", "wikipedia.org/wiki/Electronic_music", "Podcast")
+        val musicOrPodcastTopics = listOf(
+            "wikipedia.org/wiki/Music", "wikipedia.org/wiki/Song", "wikipedia.org/wiki/Album",
+            "wikipedia.org/wiki/Musician", "wikipedia.org/wiki/Pop_music", "wikipedia.org/wiki/Hip_hop",
+            "wikipedia.org/wiki/Rock_music", "wikipedia.org/wiki/Electronic_music", "Podcast",
+        )
         if (topics.any { t -> musicOrPodcastTopics.any { ok -> t.contains(ok, ignoreCase = true) } }) {
             return true
         }
@@ -219,21 +226,15 @@ object YouTubeOAuthLibrary {
         return combined.contains("podcast") ||
             combined.contains("official audio") ||
             combined.contains("official music") ||
-            combined.contains(" - topic")
-    }
-
-    private fun isMusicOrPodcastChannel(title: String, description: String): Boolean {
-        val combined = "$title $description".lowercase()
-        return combined.contains("music") ||
-            combined.contains("musik") ||
-            combined.contains("podcast") ||
+            combined.contains("official video") ||
+            combined.contains("lyric") ||
+            combined.contains(" m/v") ||
+            combined.contains(" mv") ||
             combined.contains("vevo") ||
-            combined.contains("records") ||
-            combined.contains("band") ||
-            combined.contains("orchestra") ||
-            combined.contains(" - topic") ||
+            combined.contains("live session") ||
             combined.contains("tiny desk") ||
-            combined.contains("radio")
+            combined.contains("full album") ||
+            combined.contains(" - topic")
     }
 
     private fun bestThumb(thumbs: JsonObject?): String? = thumbs?.let {

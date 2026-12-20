@@ -1016,6 +1016,7 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
                     discarded.merge(rendition.key, 1, Int::plus)
                     badRenditions.remove(rendition.key)
                     triedRenditions.remove(rendition.key)
+                    headAttempts.remove(rendition.key)
                     shortDecodes.remove(trackId)
                 }
             }
@@ -1441,10 +1442,27 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
         val curve = features.energyCurve
         if (curve.isEmpty()) return null
 
-        val mask = DoubleArray(curve.size) { NEUTRAL_VOCAL }
+        val mask = DoubleArray(curve.size) { Double.NaN }
+        val fps = VocalSpectrogram.frameRate
         for (index in curve.indices) {
-            val frame = ((curve[index].time - actualStart) * VocalSpectrogram.frameRate).toInt()
-            if (frame in values.indices) mask[index] = values[frame].toDouble()
+            val t = curve[index].time
+            val halfStep = when {
+                curve.size == 1 -> 0.5
+                index == 0 -> (curve[1].time - t) * 0.5
+                index == curve.lastIndex -> (t - curve[index - 1].time) * 0.5
+                else -> (curve[index + 1].time - curve[index - 1].time) * 0.25
+            }.coerceAtLeast(0.05)
+            val fromFrame = (((t - halfStep) - actualStart) * fps).toInt().coerceAtLeast(0)
+            val toFrame = (((t + halfStep) - actualStart) * fps).toInt().coerceAtMost(values.lastIndex)
+            if (fromFrame <= toFrame && fromFrame in values.indices) {
+                var sum = 0.0
+                var count = 0
+                for (f in fromFrame..toFrame) {
+                    sum += values[f].toDouble()
+                    count++
+                }
+                if (count > 0) mask[index] = sum / count
+            }
         }
         return mask
     }
@@ -1456,13 +1474,18 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
      */
     private fun mergeMasks(size: Int, masks: List<DoubleArray>): List<Double>? {
         if (size <= 0 || masks.isEmpty()) return null
-        val merged = DoubleArray(size) { NEUTRAL_VOCAL }
+        val merged = DoubleArray(size) { Double.NaN }
+        var hasAny = false
         for (source in masks) {
             for (index in merged.indices) {
-                if (index < source.size && source[index] != NEUTRAL_VOCAL) merged[index] = source[index]
+                if (index < source.size && !source[index].isNaN()) {
+                    merged[index] = source[index]
+                    hasAny = true
+                }
             }
         }
-        return merged.toList()
+        if (!hasAny) return null
+        return merged.map { if (it.isNaN()) NEUTRAL_VOCAL else it }
     }
 
     /** Recorded ready-but-empty so a track that cannot be decoded is not retried every tick. */

@@ -234,11 +234,15 @@ object AudioOutputStatus {
                 AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
                 AudioDeviceInfo.TYPE_WIRED_HEADSET,
                 AudioDeviceInfo.TYPE_LINE_ANALOG,
+                AudioDeviceInfo.TYPE_LINE_DIGITAL,
                 AudioDeviceInfo.TYPE_AUX_LINE,
+                AudioDeviceInfo.TYPE_DOCK,
+                31, // AudioDeviceInfo.TYPE_DOCK_ANALOG
             ) -> AudioRouting.Kind.WIRED
             device?.type in setOf(
                 AudioDeviceInfo.TYPE_HDMI,
                 AudioDeviceInfo.TYPE_HDMI_ARC,
+                29, // AudioDeviceInfo.TYPE_HDMI_EARC
             ) -> AudioRouting.Kind.HDMI
             else -> AudioRouting.Kind.PHONE
         }

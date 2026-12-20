@@ -58,7 +58,7 @@ object SmartRecommender {
     ): List<DynamicPlaylist> {
         val playlists = mutableListOf<DynamicPlaylist>()
         val topMusic = recentPlays
-            .filterNot { it.isPodcast }
+            .filterNot { it.isPodcast || isArtistBlocked(it.artist) || it.videoId in skippedIds }
             .groupingBy { it.videoId }
             .eachCount()
             .entries
@@ -109,6 +109,8 @@ object SmartRecommender {
         val likedVideoIds: Set<String> = emptySet(),
         /** Video IDs explicitly skipped early by the user. */
         val skippedVideoIds: Set<String> = emptySet(),
+        /** Session collaborative artist co-occurrence snapshot for deterministic ranking. */
+        val coOccurrence: Map<String, Map<String, Double>> = emptyMap(),
     )
 
     private val sessionSignalsLock = Any()
@@ -118,6 +120,7 @@ object SmartRecommender {
     private val artistAffinity = mutableMapOf<String, Double>()
     private val artistSkips = mutableMapOf<String, Int>()
     private val likedIds = mutableSetOf<String>()
+    private val completedIds = mutableSetOf<String>()
     private val skippedIds = mutableSetOf<String>()
     private val blockedArtists = mutableSetOf<String>()
     private val recentSeeds = ArrayDeque<Song>(MAX_RECENT_SEEDS)
@@ -231,7 +234,7 @@ object SmartRecommender {
      * Builds up to 4 automatic Daily Mix playlists grouped by vibe/artist cluster (#31).
      */
     fun buildDailyMixes(recentPlays: List<Song>): List<DynamicPlaylist> {
-        val music = recentPlays.filterNot { it.isPodcast || isArtistBlocked(it.artist) }.distinctBy { it.videoId }
+        val music = recentPlays.filterNot { it.isPodcast || isArtistBlocked(it.artist) || it.videoId in skippedIds }.distinctBy { it.videoId }
         if (music.size < 4) return emptyList()
         val byPrimaryArtist = music.groupBy { QueueBuilder.artistSet(it.artist).firstOrNull() ?: "mix" }
             .values
@@ -254,7 +257,8 @@ object SmartRecommender {
 
     /** Records that the listener completed or liked [song], strengthening its taste signal & co-occurrence graph. */
     fun recordPositivePlay(song: Song, weight: Double = 1.0) = synchronized(sessionSignalsLock) {
-        likedIds += song.videoId
+        completedIds += song.videoId
+        skippedIds -= song.videoId
         val newArtists = QueueBuilder.artistSet(song.artist)
         for (artist in newArtists) {
             artistAffinity[artist] = min(5.0, (artistAffinity[artist] ?: 0.0) + weight)
@@ -283,10 +287,12 @@ object SmartRecommender {
     /** Records an early skip on [song], reducing similar recommendations this session. */
     fun recordEarlySkip(song: Song) = synchronized(sessionSignalsLock) {
         skippedIds += song.videoId
+        completedIds -= song.videoId
         for (artist in QueueBuilder.artistSet(song.artist)) {
             artistSkips[artist] = min(5, (artistSkips[artist] ?: 0) + 1)
             artistAffinity[artist] = max(0.0, (artistAffinity[artist] ?: 0.0) - 0.75)
         }
+        _signalVersion.value++
     }
 
     fun snapshotSignals(): TasteSignals = synchronized(sessionSignalsLock) {
@@ -295,6 +301,7 @@ object SmartRecommender {
             skippedArtists = artistSkips.toMap(),
             likedVideoIds = likedIds.toSet(),
             skippedVideoIds = skippedIds.toSet(),
+            coOccurrence = artistCoOccurrence.mapValues { (_, neighbors) -> neighbors.toMap() },
         )
     }
 
@@ -308,8 +315,10 @@ object SmartRecommender {
         artistAffinity.clear()
         artistSkips.clear()
         likedIds.clear()
+        completedIds.clear()
         skippedIds.clear()
         recentSeeds.clear()
+        artistCoOccurrence.clear()
     }
 
     /**
@@ -338,6 +347,7 @@ object SmartRecommender {
             .asSequence()
             .filter { candidate ->
                 candidate.videoId !in signals.skippedVideoIds &&
+                    !isArtistBlocked(candidate.artist) &&
                     taken.none { QueueBuilder.isSameRecording(it, candidate) } &&
                     (seedIsVariant || seedIsPodcast || !VARIANT_NOISE.containsMatchIn(candidate.title))
             }
@@ -379,7 +389,7 @@ object SmartRecommender {
             for (i in remaining.indices) {
                 val (candidate, baseScore) = remaining[i]
                 val artists = QueueBuilder.artistSet(candidate.artist)
-                val primaryKey = artists.minOrNull()
+                val primaryKey = leadArtistKey(candidate.artist)
 
                 if (primaryKey != null) {
                     val cap = if (artists.any { it in seedArtists }) {
@@ -406,7 +416,7 @@ object SmartRecommender {
             val chosen = remaining.removeAt(bestIdx).first
             out += chosen
             val chosenArtists = QueueBuilder.artistSet(chosen.artist)
-            chosenArtists.minOrNull()?.let { key -> perArtist[key] = (perArtist[key] ?: 0) + 1 }
+            leadArtistKey(chosen.artist)?.let { key -> perArtist[key] = (perArtist[key] ?: 0) + 1 }
             lastSelectedArtists = chosenArtists
         }
 
@@ -454,32 +464,36 @@ object SmartRecommender {
         if (candidateArtists.any { it in seedArtists }) {
             score += 0.35
         }
-        synchronized(sessionSignalsLock) {
-            var coBoost = 0.0
-            for (seedArtist in seedArtists) {
-                val neighbors = artistCoOccurrence[seedArtist] ?: continue
-                for (candArtist in candidateArtists) {
-                    coBoost += neighbors[candArtist] ?: 0.0
-                }
+        var coBoost = 0.0
+        for (seedArtist in seedArtists) {
+            val neighbors = signals.coOccurrence[seedArtist] ?: continue
+            for (candArtist in candidateArtists) {
+                coBoost += neighbors[candArtist] ?: 0.0
             }
-            score += min(1.2, coBoost * 0.45)
         }
+        score += min(1.2, coBoost * 0.45)
 
         // Acoustic & harmonic continuity when offline/cached analysis is available.
         if (seedAnalysis != null && candidateAnalysis != null) {
-            if (seedAnalysis.bpm > 0 && candidateAnalysis.bpm > 0) {
+            if (seedAnalysis.bpm > 0 && candidateAnalysis.bpm > 0 &&
+                (seedAnalysis.beatConfidence == 0.0 || seedAnalysis.beatConfidence >= 0.2) &&
+                (candidateAnalysis.beatConfidence == 0.0 || candidateAnalysis.beatConfidence >= 0.2)
+            ) {
                 val alignedBpm = alignTempoOctave(seedAnalysis.bpm, candidateAnalysis.bpm)
                 val bpmDiffRatio = abs(alignedBpm - seedAnalysis.bpm) / seedAnalysis.bpm
                 // Smooth Gaussian-like decay: 0% diff -> +1.4, 15% diff -> +0.5, >30% -> 0.
                 score += 1.4 * exp(-(bpmDiffRatio * bpmDiffRatio) / (2.0 * 0.12 * 0.12))
             }
 
-            if (seedAnalysis.key.isNotBlank() && candidateAnalysis.key.isNotBlank()) {
+            if (seedAnalysis.key.isNotBlank() && candidateAnalysis.key.isNotBlank() &&
+                (seedAnalysis.keyConfidence == 0.0 || seedAnalysis.keyConfidence >= 0.25) &&
+                (candidateAnalysis.keyConfidence == 0.0 || candidateAnalysis.keyConfidence >= 0.25)
+            ) {
                 score += harmonicCompatibilityBonus(seedAnalysis.key, candidateAnalysis.key)
             }
 
-            val seedEnergy = meanEnergy(seedAnalysis)
-            val candEnergy = meanEnergy(candidateAnalysis)
+            val seedEnergy = tailEnergy(seedAnalysis)
+            val candEnergy = headEnergy(candidateAnalysis)
             if (seedEnergy != null && candEnergy != null) {
                 val energyDiff = abs(seedEnergy - candEnergy)
                 score += max(0.0, 0.85 - energyDiff * 1.6)
@@ -513,8 +527,9 @@ object SmartRecommender {
         val c = parseCamelotPosition(candidateKey) ?: return 0.0
         val circleDist = min(abs(s.first - c.first), 12 - abs(s.first - c.first))
         return when {
-            s.first == c.first && s.second != c.second -> 0.55 // Relative major/minor
-            circleDist == 1 && s.second == c.second -> 0.45    // Adjacent fifths (+/- 1)
+            s.first == c.first && s.second != c.second -> 0.60 // Relative major/minor
+            circleDist == 1 && s.second == c.second -> 0.50    // Adjacent fifths (+/- 1)
+            circleDist == 2 && s.second == c.second -> 0.25    // Camelot energy boost (+/- 2)
             else -> 0.0
         }
     }
@@ -586,16 +601,22 @@ object SmartRecommender {
                 val candAnalysis = analysisFor(cand.videoId)?.takeIf { it.isUsable }
                 var score = 0.0
                 if (anchorAnalysis != null && candAnalysis != null) {
-                    if (anchorAnalysis.bpm > 0 && candAnalysis.bpm > 0) {
+                    if (anchorAnalysis.bpm > 0 && candAnalysis.bpm > 0 &&
+                        (anchorAnalysis.beatConfidence == 0.0 || anchorAnalysis.beatConfidence >= 0.2) &&
+                        (candAnalysis.beatConfidence == 0.0 || candAnalysis.beatConfidence >= 0.2)
+                    ) {
                         val aligned = alignTempoOctave(anchorAnalysis.bpm, candAnalysis.bpm)
                         val diff = abs(aligned - anchorAnalysis.bpm) / anchorAnalysis.bpm
                         score += 2.0 * exp(-(diff * diff) / (2.0 * 0.12 * 0.12))
                     }
-                    if (anchorAnalysis.key.isNotBlank() && candAnalysis.key.isNotBlank()) {
+                    if (anchorAnalysis.key.isNotBlank() && candAnalysis.key.isNotBlank() &&
+                        (anchorAnalysis.keyConfidence == 0.0 || anchorAnalysis.keyConfidence >= 0.25) &&
+                        (candAnalysis.keyConfidence == 0.0 || candAnalysis.keyConfidence >= 0.25)
+                    ) {
                         score += harmonicCompatibilityBonus(anchorAnalysis.key, candAnalysis.key)
                     }
-                    val e1 = meanEnergy(anchorAnalysis)
-                    val e2 = meanEnergy(candAnalysis)
+                    val e1 = tailEnergy(anchorAnalysis)
+                    val e2 = headEnergy(candAnalysis)
                     if (e1 != null && e2 != null) {
                         score += max(0.0, 0.8 - abs(e1 - e2) * 1.5)
                     }
@@ -625,6 +646,34 @@ object SmartRecommender {
         }
     }
 
+    private fun headEnergy(analysis: TrackAnalysis): Double? {
+        if (analysis.energyCurve.isEmpty()) return null
+        val end = analysis.energyCurve.first().time + 30.0
+        val head = analysis.energyCurve.filter { it.time <= end && it.energy.isFinite() }
+        return if (head.isNotEmpty()) head.map { it.energy }.average() else meanEnergy(analysis)
+    }
+
+    private fun tailEnergy(analysis: TrackAnalysis): Double? {
+        if (analysis.energyCurve.isEmpty()) return null
+        val start = analysis.energyCurve.last().time - 30.0
+        val tail = analysis.energyCurve.filter { it.time >= start && it.energy.isFinite() }
+        return if (tail.isNotEmpty()) tail.map { it.energy }.average() else meanEnergy(analysis)
+    }
+
+    private fun leadArtistKey(rawArtist: String): String? {
+        val cleaned = rawArtist.split(ARTIST_LEAD_SPLIT).firstOrNull()?.trim().orEmpty()
+        return QueueBuilder.artistSet(cleaned).firstOrNull() ?: QueueBuilder.artistSet(rawArtist).firstOrNull()
+    }
+
+    internal fun extractArtistKeys(rawSubtitle: String): Set<String> {
+        if (rawSubtitle.isBlank()) return emptySet()
+        val parts = rawSubtitle.split("•", "·").map { it.trim() }.filter { part ->
+            part.isNotEmpty() && !SUBTITLE_META_TOKEN.containsMatchIn(part)
+        }
+        if (parts.isEmpty()) return emptySet()
+        return parts.flatMapTo(LinkedHashSet()) { QueueBuilder.artistSet(it) }
+    }
+
     private fun meanEnergy(analysis: TrackAnalysis): Double? {
         if (analysis.energyCurve.isEmpty()) return null
         var sum = 0.0
@@ -639,21 +688,25 @@ object SmartRecommender {
     }
 
     /**
-     * Independent BitChord Home ranking engine: filters blocked artists, re-ranks items
-     * inside each shelf using personal affinity + likes + skip penalties + circadian mood,
-     * and orders shelves by listener relevance rather than YouTube's server order.
+     * Unified Home ranking engine: preserves every original shelf, layout type (CARDS, VIDEO,
+     * LIST), pagination, and HomeLayout order while strictly filtering blocked/skipped/clutter
+     * items and ranking items within each shelf (and gently ordering shelves on the main feed).
      */
     fun rankHomeShelves(
         shelves: List<HomeShelf>,
         signals: TasteSignals = snapshotSignals(),
+        reorderShelves: Boolean = true,
     ): List<HomeShelf> {
         if (shelves.isEmpty()) return shelves
         val mood = detectTimeMood()
         val scoredShelves = shelves.mapNotNull { shelf ->
             if (isRegionalClutter(shelf.title, signals)) return@mapNotNull null
             val filteredItems = shelf.items.filterNot { item ->
-                isArtistBlocked(item.subtitle) || isArtistBlocked(item.title) ||
-                    isRegionalClutter("${item.title} ${item.subtitle}", signals)
+                val artistKeys = extractArtistKeys(item.subtitle)
+                val itemBlocked = artistKeys.any { key -> isArtistBlocked(key) } ||
+                    isArtistBlocked(item.title) ||
+                    (item.videoId != null && item.videoId in signals.skippedVideoIds)
+                itemBlocked || isRegionalClutter("${item.title} ${item.subtitle}", signals)
             }
             if (filteredItems.isEmpty()) return@mapNotNull null
 
@@ -665,22 +718,11 @@ object SmartRecommender {
             val shelfScore = scoreShelf(shelf.title, rankedItems, signals, mood)
             shelf.copy(items = rankedItems) to shelfScore
         }
-        val sorted = scoredShelves.sortedByDescending { it.second }.map { it.first }
-        // Keep Home ultra-compact: keep top 3 rich shelves and consolidate the rest into "Pilihan Untukmu".
-        val rich = mutableListOf<HomeShelf>()
-        val mergedItems = mutableListOf<ShelfItem>()
-        for (shelf in sorted) {
-            if (shelf.items.size < 4 || rich.size >= 3) {
-                mergedItems += shelf.items
-            } else {
-                rich += shelf
-            }
+        return if (reorderShelves) {
+            scoredShelves.sortedByDescending { it.second }.map { it.first }
+        } else {
+            scoredShelves.map { it.first }
         }
-        if (mergedItems.isNotEmpty()) {
-            val deduped = mergedItems.distinctBy { it.videoId ?: it.browseId ?: it.title }.take(16)
-            rich += HomeShelf(title = "Pilihan Untukmu", items = deduped)
-        }
-        return rich
     }
 
     /**
@@ -806,7 +848,7 @@ object SmartRecommender {
         var score = if (total > 1) (1.0 - sourceIndex.toDouble() / total.toDouble()) * 0.15 else 0.15
         if (item.videoId != null && item.videoId in signals.likedVideoIds) score += 1.4
         if (item.videoId != null && item.videoId in signals.skippedVideoIds) score -= 2.5
-        val artists = QueueBuilder.artistSet(item.subtitle)
+        val artists = extractArtistKeys(item.subtitle)
         for (artist in artists) {
             score += min(2.0, (signals.affinityArtists[artist] ?: 0.0) * 0.6)
             val skips = signals.skippedArtists[artist] ?: 0
@@ -834,7 +876,13 @@ object SmartRecommender {
     }
 
     private val REGIONAL_CLUTTER = Regex(
-        """\b(?:dangdut|koplo|campursari|monsoon\s+melancholy|monsoon|bhojpuri|bhangra|tarling|jaipong)\b""",
+        """\b(?:dangdut|koplo|campursari|monsoon\s+melancholy|bhojpuri|bhangra|tarling|jaipong)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val ARTIST_LEAD_SPLIT = Regex("""\s*(?:,|&|feat\.?|ft\.?|x|×)\s*""", RegexOption.IGNORE_CASE)
+    private val SUBTITLE_META_TOKEN = Regex(
+        """^(?:song|single|video|album|playlist|ep|podcast|episode|\d{4}|\d+(?:\.\d+)?[kmb]?\s*(?:views|plays|songs|tracks|listeners|subscribers|ditonton|lagu).*|\d{1,2}:\d{2}(?::\d{2})?)$""",
         RegexOption.IGNORE_CASE,
     )
 

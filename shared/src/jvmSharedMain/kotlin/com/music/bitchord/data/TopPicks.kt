@@ -298,11 +298,14 @@ object TopPicks {
         }
         val around = radios.awaitAll().flatten()
 
+        val signals = com.music.bitchord.playback.SmartRecommender.snapshotSignals()
         val discovery = pick.kind == TopPickKind.DISCOVERY_STATION
         val heard = if (discovery) history.mapTo(HashSet()) { it.videoId } + pick.exclude else emptySet()
         val seedArtist = pick.artistName?.takeIf { discovery }?.lowercase(Locale.ROOT)
         fun keep(song: Song): Boolean =
             song.videoId !in heard &&
+                song.videoId !in signals.skippedVideoIds &&
+                !com.music.bitchord.playback.SmartRecommender.isArtistBlocked(song.artist) &&
                 (seedArtist == null || !song.artist.lowercase(Locale.ROOT).contains(seedArtist))
         val core = mix.filter(::keep).shuffled().take(STATION_FROM_MIX)
         val coreIds = core.mapTo(HashSet()) { it.videoId }
@@ -529,9 +532,9 @@ object TopPicks {
         if (sessionSignals.affinityArtists.isNotEmpty() || sessionSignals.skippedArtists.isNotEmpty()) {
             for ((id, pair) in scores.toList()) {
                 val (artistName, currentScore) = pair
-                val key = artistName.lowercase(Locale.ROOT).trim()
-                val boost = (sessionSignals.affinityArtists[key] ?: 0.0) * 1.2
-                val penalty = (sessionSignals.skippedArtists[key] ?: 0) * 2.0
+                val keys = com.music.bitchord.playback.QueueBuilder.artistSet(artistName)
+                val boost = keys.maxOfOrNull { (sessionSignals.affinityArtists[it] ?: 0.0) * 1.2 } ?: 0.0
+                val penalty = keys.sumOf { (sessionSignals.skippedArtists[it] ?: 0) * 2.0 }
                 if (boost > 0.0 || penalty > 0.0) {
                     scores[id] = artistName to (currentScore + boost - penalty).coerceAtLeast(0.1)
                 }
@@ -704,7 +707,8 @@ object TopPicks {
         } else {
             emptyList()
         }
-        val finalSongs = if (songs.isNotEmpty()) {
+        val moodSignals = com.music.bitchord.playback.SmartRecommender.snapshotSignals()
+        val finalSongs = (if (songs.isNotEmpty()) {
             songs
         } else {
             val keyword = mood.shelfWords.firstOrNull() ?: mood.name.lowercase(Locale.ROOT).replace('_', ' ')
@@ -721,6 +725,9 @@ object TopPicks {
                 ?.shuffled()
                 ?.take(MOOD_QUEUE)
                 .orEmpty()
+        }).filterNot { song ->
+            song.videoId in moodSignals.skippedVideoIds ||
+                com.music.bitchord.playback.SmartRecommender.isArtistBlocked(song.artist)
         }
         if (finalSongs.isEmpty()) Result.failure(IllegalStateException("$mood playlists were empty"))
         else Result.success(finalSongs)

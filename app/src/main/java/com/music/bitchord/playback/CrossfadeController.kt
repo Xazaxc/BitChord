@@ -1736,8 +1736,9 @@ class CrossfadeController(
         // fade starts — otherwise the incoming track's first seconds are heard
         // unfiltered. The outgoing sink crosses into the blend its lead before
         // the listener does, and its filter has to start moving then.
+        val outPosMs = outClock.read(out)
         val outgoingAt = if (fadeMs > 0L && fadeEndMs > 0L) {
-            (out.currentPosition + tracks.outgoingLeadMs() - (fadeEndMs - fadeMs)).toFloat() / fadeMs
+            (outPosMs + tracks.outgoingLeadMs() - (fadeEndMs - fadeMs)).toFloat() / fadeMs
         } else {
             0f
         }
@@ -1747,7 +1748,7 @@ class CrossfadeController(
         // Wait for the track to actually reach the fade point. [fadeEndMs] is
         // the track's own duration in standard mode, or a Automix plan's
         // analyzed mix-out anchor when it ends before the file does.
-        val atFadePoint = fadeEndMs <= 0L || fadeEndMs - out.currentPosition <= fadeMs
+        val atFadePoint = fadeEndMs <= 0L || fadeEndMs - outPosMs <= fadeMs
         if (!atFadePoint) return
         if (ready) startFade()
     }
@@ -1972,7 +1973,7 @@ class CrossfadeController(
         player.volume = rise
         out.volume = if (ranOn(out)) 0f else fall
         onBlendHeadroom(
-            headroomFor(mixRise(outgoingAt), outgoingLevel(elapsed / wallSpan + tracks.outgoingLeadMs() / span.toFloat(), wallSpan)),
+            headroomFor(rise, outgoingLevel(elapsed / wallSpan + tracks.outgoingLeadMs() / span.toFloat(), wallSpan)),
         )
         if (render.phaseLock) holdPhase(out, player, progress)
 
@@ -2818,7 +2819,7 @@ class CrossfadeController(
         }
         if (!sessionPlayer.playWhenReady) return loopBail("paused", settle = true)
         val now = System.nanoTime()
-        val m = session.mixSeconds(now, out.isPlaying) ?: return
+        val m = session.mixSeconds(now, sessionPlayer.isPlaying) ?: return
         if (!loopIncomingStarted && m >= session.inStartAt) {
             into.playWhenReady = true
             loopIncomingStarted = true

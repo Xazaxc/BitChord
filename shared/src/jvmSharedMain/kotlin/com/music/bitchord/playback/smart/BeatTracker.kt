@@ -297,7 +297,7 @@ class BeatTracker(
             while (index < peaks.size) {
                 var mean = peaks[index].toDouble()
                 var count = 1
-                while (index + 1 < peaks.size && peaks[index + 1] - mean <= 1) {
+                while (index + 1 < peaks.size && peaks[index + 1] - peaks[index] <= 1) {
                     index += 1
                     count += 1
                     mean += (peaks[index] - mean) / count
@@ -328,8 +328,16 @@ class BeatTracker(
             val kept = gaps.filter { abs(it - rough) <= rough * 0.2 }
             val interval = median(if (kept.size >= 4) kept else gaps)
             if (interval <= 0) return 0.0
-            val bpm = 60 / interval
-            return if (bpm in MIN_TEMPO..MAX_TEMPO) bpm else 0.0
+            val rawBpm = 60 / interval
+            if (rawBpm !in MIN_TEMPO..MAX_TEMPO) return 0.0
+            // Disambiguate extreme half/double-time detections toward a ~120 BPM perceptual center.
+            val candidates = listOf(rawBpm * 0.5, rawBpm, rawBpm * 2.0).filter { it in MIN_TEMPO..MAX_TEMPO }
+            if (candidates.size == 1) return rawBpm
+            return candidates.minBy { cand ->
+                val dist = kotlin.math.ln(cand / 120.0)
+                val rawBias = if (cand == rawBpm) -0.18 else 0.0
+                dist * dist + rawBias
+            }
         }
 
         /**
@@ -347,7 +355,10 @@ class BeatTracker(
             val regular = gaps.count { abs(it - interval) <= interval * 0.1 }.toDouble() / gaps.size
             // Logits are unbounded; a median around 2 is a decisive peak, around 0 is not.
             val strength = 1 / (1 + exp(-(median(peakLogits) - 0.5)))
-            return max(0.0, min(0.95, 0.35 + 0.4 * regular + 0.25 * strength))
+            val raw = 0.65 * regular + 0.35 * strength
+            // Prevent irregular/speech tracks with near-zero regularity from clearing beatmatch thresholds.
+            val capped = if (regular < 0.35) min(raw, 0.45) else raw
+            return max(0.0, min(0.95, capped))
         }
     }
 }

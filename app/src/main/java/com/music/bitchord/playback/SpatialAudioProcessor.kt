@@ -29,13 +29,13 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
     var enabled: Boolean = false
 
     /** How much wider the stereo image gets. 1.0 = untouched. */
-    private val widthGain = 2.5f
+    private val widthGain = 1.45f
 
-    /** Makeup attenuation after widening, so the wider side energy doesn't clip. */
-    private val outputGain = 0.82f
+    /** Makeup attenuation after widening, so the wider side energy stays clean and crackle-free. */
+    private val outputGain = 0.88f
 
     /** How much of the delayed, low-passed opposite channel gets mixed back in. */
-    private val crossfeedGain = 0.2f
+    private val crossfeedGain = 0.16f
 
     /** One-pole lowpass factor applied to the cross-fed signal — dulls it, like a far ear would. */
     private val lowpassCoeff = 0.3f

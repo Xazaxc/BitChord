@@ -83,15 +83,15 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         mkdir -p release-apks
-        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit36-HP-universal.apk
-        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit36-HP-arm64.apk
-        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit36-TV-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit37-HP-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit37-HP-arm64.apk
+        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit37-TV-universal.apk
         for old in $(gh release view v1.11.1-custom --json assets -q '.assets[].name'); do
           case "$old" in
             *.apk) gh release delete-asset v1.11.1-custom "$old" --yes || true ;;
           esac
         done
         gh release edit v1.11.1-custom \
-          --title "BitChord v1.11.1 (Edit #36)" \
-          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Redesain total seluruh widget home screen (2x2, 4x2, 4x1) bergaya Spotify & Apple Music: warna kartu adaptif dari dominan sampul album dengan ambient glow & border tipis, cover art persegi membulat tajam, tombol Play/Pause lingkaran putih kontras tinggi, kontrol Like & Shuffle di 4x2, emblem BitChord, preview widget picker baru, serta refresh widget instan saat ganti lagu/queue/kosongkan antrean. Untuk HP Android gunakan **BitChord-v1.11.1-Edit36-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit36-TV-universal.apk**."
+          --title "BitChord v1.11.1 (Edit #37)" \
+          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Peningkatan kualitas audio & deteksi hardware HP (Build.MODEL, AudioEffect Dolby Atmos/DTS/Dirac/Harman/SoundAlive, Spatializer + head tracking, Hi-Res max sample rate/bit depth, stop auto-override pref & auto-spatial 250% penyebab kresek, perhalus SpatialAudioProcessor, DspChain flush/reset enhancer, hapus tebakan USB 48kHz, route HDMI eARC/Dock); pemulihan layout Home asli (tanpa pangkas 3 shelf, pulihkan Find Your Mood 7 kartu halus + Show All, chip asli) dengan mesin rekomendasi terpadu lebih ketat (filter blok/skip di chip feed, perbaikan subtitle artis, hapus double-ranking & bug preferVideos AutoPlay, perbaiki bug sinyal SmartRecommender); serta perbaikan AutoMix & BPM (relative major/minor key clash, plateau dedup BeatTracker, octave disambiguation BPM, overlap LoopMix, vocalMask frame pooling, NaN mergeMasks, outClock & sessionPlayer CrossfadeController). Untuk HP Android gunakan **BitChord-v1.11.1-Edit37-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit37-TV-universal.apk**."
         gh release upload v1.11.1-custom release-apks/*.apk --clobber

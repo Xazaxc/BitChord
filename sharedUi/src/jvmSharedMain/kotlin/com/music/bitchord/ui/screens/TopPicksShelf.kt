@@ -1574,66 +1574,23 @@ internal fun FindYourMoodShelf(
     onShowAll: () -> Unit,
     seed: Int = 0,
 ) {
-    val moods = remember(seed) { TopPickMood.entries.shuffled(Random(seed)) }
-    val rows = remember(moods) { listOf(moods.filterIndexed { i, _ -> i % 2 == 0 }, moods.filterIndexed { i, _ -> i % 2 == 1 }) }
-    Column(Modifier.padding(bottom = 16.dp)) {
-        SectionHeader(stringResource(Res.string.find_your_mood), onShowAll = null, large = true)
-        Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(top = 2.dp),
+    val moods = remember(seed) { TopPickMood.entries.filter { it.isCoreMood }.shuffled(Random(seed)) }
+    val rowState = rememberLazyListState()
+    LaunchedEffect(seed) { rowState.scrollToItem(0) }
+    Column(Modifier.padding(bottom = 8.dp)) {
+        SectionHeader(stringResource(Res.string.find_your_mood), onShowAll = onShowAll, large = true)
+        ShelfRow(
+            state = rowState,
+            contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            rows.forEachIndexed { rowIndex, rowMoods ->
-                if (rowMoods.isNotEmpty()) {
-                    val rowState = rememberLazyListState(
-                        initialFirstVisibleItemIndex = if (rowIndex == 1) (rowMoods.size - 1).coerceAtLeast(0) else 0,
-                    )
-                    var lastTouchAt by remember { mutableStateOf(0L) }
-                    LaunchedEffect(rowState, rowIndex) {
-                        var direction = if (rowIndex == 0) 1f else -1f
-                        while (true) {
-                            kotlinx.coroutines.delay(16L)
-                            val now = System.currentTimeMillis()
-                            if (!rowState.isScrollInProgress && now - lastTouchAt > 400L) {
-                                if (direction > 0f && !rowState.canScrollForward) {
-                                    direction = -1f
-                                } else if (direction < 0f && !rowState.canScrollBackward) {
-                                    direction = 1f
-                                }
-                                val moved = try {
-                                    rowState.scrollBy(direction * 0.9f)
-                                } catch (e: kotlinx.coroutines.CancellationException) {
-                                    throw e
-                                } catch (_: Throwable) {
-                                    0f
-                                }
-                                if (moved == 0f) {
-                                    direction = -direction
-                                }
-                            }
-                        }
-                    }
-                    ShelfRow(
-                        state = rowState,
-                        contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.pointerInput(rowState) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    awaitPointerEvent(PointerEventPass.Initial)
-                                    lastTouchAt = System.currentTimeMillis()
-                                }
-                            }
-                        },
-                    ) {
-                        items(rowMoods, key = { it.name }) { mood ->
-                            MoodCompactTile(
-                                mood = mood,
-                                onClick = onClick,
-                                modifier = Modifier.width(196.dp),
-                            )
-                        }
-                    }
-                }
+            items(moods, key = { it.name }) { mood ->
+                MoodTile(
+                    mood = mood,
+                    onClick = onClick,
+                    modifier = Modifier.width(SHELF_CARD_WIDTH),
+                    still = true,
+                )
             }
         }
     }
@@ -1743,7 +1700,12 @@ private fun MoodCompactTile(
 
 /** A mood's square tile and its name under it, sized like a [ShelfCard]. */
 @Composable
-private fun MoodTile(mood: TopPickMood, onClick: (TopPickMood, String) -> Unit, modifier: Modifier) {
+private fun MoodTile(
+    mood: TopPickMood,
+    onClick: (TopPickMood, String) -> Unit,
+    modifier: Modifier,
+    still: Boolean = true,
+) {
     val title = stringResource(mood.titleRes())
     Column(modifier.clickable { onClick(mood, title) }) {
         Box(
@@ -1753,11 +1715,8 @@ private fun MoodTile(mood: TopPickMood, onClick: (TopPickMood, String) -> Unit, 
                 .clip(RoundedCornerShape(12.dp))
                 .thumbnailBorder(RoundedCornerShape(12.dp)),
         ) {
-            // Still. A shelf of tiles each breathing on its own loop kept the
-            // page under the glass bars redrawing — and the bars' blur with
-            // it — for as long as the shelf was in view; the motion is Top
-            // Picks' own, one card at a time.
-            MoodArt(mood, mood.style(), Modifier.fillMaxSize(), square = true, still = false)
+            // Still on the shelf so the glass bars' blur isn't redrawn every frame.
+            MoodArt(mood, mood.style(), Modifier.fillMaxSize(), square = true, still = still)
             Icon(
                 painter = painterResource(Res.drawable.ic_logo),
                 contentDescription = null,

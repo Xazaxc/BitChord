@@ -110,26 +110,30 @@ suspend fun loadAutoplayTracks(
     // they would only be converted again, when the station's songs are the answer.
     val videos = seedSong.isVideo && seed == seedSong.videoId && !MusicOnlyPlayback.isActive()
 
-    val primaryDeferred = async { YtMusicRepository.radio(seed, preferVideo = videos) }
+    val primaryDeferred = async { YtMusicRepository.radio(seed, preferVideo = videos, rank = false) }
     val secondarySeeds = SmartRecommender.secondarySeeds(seedSong.videoId, maxCount = 2)
     val secondaryDeferreds = secondarySeeds.map { sec ->
         async {
             runCatching {
                 val secId = youtubeSeedFor(sec) ?: return@runCatching emptyList()
-                YtMusicRepository.radio(secId, preferVideo = videos).getOrDefault(emptyList())
+                YtMusicRepository.radio(secId, preferVideo = videos, rank = false).getOrDefault(emptyList())
             }.getOrDefault(emptyList())
         }
     }
 
     val primaryRelated = primaryDeferred.await().getOrElse { return@coroutineScope Result.failure(it) }
-    val secondaryRelated = secondaryDeferreds.flatMap { it.await() }
-    // Interleave primary and a touch of secondary taste context (75/25 blend) before ranking.
+    val secondaryRelated = secondaryDeferreds.flatMap { it.await() }.take(maxOf(4, limit / 2))
+    // True 3:1 interleaving of primary and secondary seeds before a single rankAndSelect pass.
     val blended = if (secondaryRelated.isEmpty()) {
         primaryRelated
     } else {
-        buildList(primaryRelated.size + secondaryRelated.size / 2) {
-            addAll(primaryRelated)
-            addAll(secondaryRelated.take(maxOf(4, limit / 2)))
+        buildList(primaryRelated.size + secondaryRelated.size) {
+            var p = 0
+            var s = 0
+            while (p < primaryRelated.size || s < secondaryRelated.size) {
+                repeat(3) { if (p < primaryRelated.size) add(primaryRelated[p++]) }
+                if (s < secondaryRelated.size) add(secondaryRelated[s++])
+            }
         }
     }
 

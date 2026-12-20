@@ -8430,7 +8430,7 @@ class PlaybackService : MediaLibraryService() {
             routeKind = routeKind,
             directSupport = directSupport,
             bluetoothTelemetry = btTelemetry,
-            systemMixerRateHz = if (routeKind == AudioRouting.Kind.USB) 48000 else null,
+            systemMixerRateHz = null,
         )
 
         if (format != null) {
@@ -8528,7 +8528,7 @@ class PlaybackService : MediaLibraryService() {
             // silently re-converted, costing an extra quantization and leaving
             // this readout naming a bit depth that was never written.
             delegateSupportsPcm24 = false,
-            knownSystemMixerRateHz = if (routeKind == AudioRouting.Kind.USB) 48000 else null,
+            knownSystemMixerRateHz = null,
         )
 
         AudioOutputStatus.publishNegotiation(negotiation)
@@ -8651,7 +8651,9 @@ class PlaybackService : MediaLibraryService() {
         val routeKind = resolveActiveRouteKind(activeDevice)
         val advertisesFloat = activeDevice?.encodings?.contains(AudioFormat.ENCODING_PCM_FLOAT) == true
         val directFloatSupported = audioManager?.let { mgr ->
-            DirectAudioProbe.probeDirectSupport(mgr, 48000, 2, activeDevice).supportsFloat
+            val probeRate = lastReportedSampleRateHz() ?: 48_000
+            val probeChannels = lastReportedChannelCount() ?: 2
+            DirectAudioProbe.probeDirectSupport(mgr, probeRate, probeChannels, activeDevice).supportsFloat
         } ?: false
         // Worth knowing which way this cuts for a hi-res stream: with float
         // off, Media3 downconverts *every* input encoding to 16-bit, because

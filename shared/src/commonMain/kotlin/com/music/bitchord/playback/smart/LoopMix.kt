@@ -411,32 +411,43 @@ object LoopMix {
      * run; null when its windows cover under [MIN_MASK_COVERAGE] of it.
      */
     fun maskStats(windows: List<CurveWindow>, from: Double, to: Double): MaskStats? {
-        var sung = 0
-        var n = 0
-        var covered = 0.0
-        var run = 0
-        var longest = 0
-        var fps = 1.0
+        // Deduplicate overlapping windows onto a sorted timestamp timeline so overlap never inflates
+        // coverage or breaks contiguous sung-run tracking across window boundaries.
+        val samples = ArrayList<Pair<Double, Boolean>>()
+        var maxFps = 1.0
         for (window in windows) {
+            if (window.frameRate <= 0.0 || window.values.isEmpty()) continue
+            maxFps = max(maxFps, window.frameRate)
             val a = max(0, ceil((from - window.startTime) * window.frameRate).toInt())
             val b = min(window.values.size, floor((to - window.startTime) * window.frameRate).toInt())
             for (i in a until b) {
-                n++
-                if (window.values[i] > VOCAL_ACTIVE_THRESHOLD) {
-                    sung++
-                    run++
-                    longest = max(longest, run)
-                } else {
-                    run = 0
-                }
-            }
-            if (b > a) {
-                covered += (b - a) / window.frameRate
-                fps = window.frameRate
+                val t = window.startTime + i / window.frameRate
+                samples += t to (window.values[i] > VOCAL_ACTIVE_THRESHOLD)
             }
         }
+        if (samples.isEmpty()) return null
+        samples.sortBy { it.first }
+        val minStep = 0.5 / maxFps
+        var lastT = Double.NEGATIVE_INFINITY
+        var sung = 0
+        var n = 0
+        var run = 0
+        var longest = 0
+        for ((t, active) in samples) {
+            if (t - lastT < minStep) continue
+            lastT = t
+            n++
+            if (active) {
+                sung++
+                run++
+                longest = max(longest, run)
+            } else {
+                run = 0
+            }
+        }
+        val covered = n / maxFps
         return if (n > 0 && covered >= (to - from) * MIN_MASK_COVERAGE) {
-            MaskStats(sung.toDouble() / n, longest / fps)
+            MaskStats(sung.toDouble() / n, longest / maxFps)
         } else {
             null
         }

@@ -1752,7 +1752,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 .collect {
                     if (_signedIn.value) {
                         loadMixes()
-                        loadTopPicks(listenerKey(), rebuild = true)
+                        loadTopPicks(listenerKey(), rebuild = false)
                     }
                 }
         }
@@ -2003,20 +2003,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             val sessionRecent = com.music.bitchord.playback.SmartRecommender.recentPlayedSongs()
             val likedRecent = (_library.value as? UiState.Success)?.data?.likedSongs.orEmpty()
-            var recent = (sessionRecent + likedRecent + ytRecent).distinctBy { it.videoId }
-            if (recent.size < 4) {
-                val globalSeeds = YtMusicRepository.search("top global pop hits", SearchFilter.SONGS)
-                    .getOrNull()
-                    .orEmpty()
-                    .mapNotNull {
-                        when (it) {
-                            is SearchResult.TopTrack -> it.song
-                            is SearchResult.Track -> it.song
-                            is SearchResult.Browse -> null
-                        }
-                    }
-                recent = (recent + globalSeeds).distinctBy { it.videoId }
-            }
+            val recent = (sessionRecent + likedRecent + ytRecent).distinctBy { it.videoId }
             val generated = com.music.bitchord.playback.SmartRecommender.buildDailyMixes(recent) +
                 com.music.bitchord.playback.SmartRecommender.buildDynamicPlaylists(
                     recent,
@@ -2523,8 +2510,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         if (mergedLikes.isNotEmpty()) {
                             mergedLikes.forEach { LikeState.set(it.videoId, LikeStatus.LIKE) }
                             com.music.bitchord.playback.SmartRecommender.seedAccountTaste(mergedLikes)
-                            loadMixes()
-                            loadTopPicks(identity, rebuild = true)
                         }
                         if (mergedPage.isEmpty) UiState.Error(text(R.string.library_empty))
                         else UiState.Success(mergedPage)

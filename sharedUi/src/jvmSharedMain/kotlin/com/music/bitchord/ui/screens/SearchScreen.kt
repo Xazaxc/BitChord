@@ -75,6 +75,8 @@ import com.music.bitchord.data.model.artworkAt
 import com.music.bitchord.data.model.SearchResult
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.playback.SmartRecommender
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import com.music.bitchord.data.model.playingRowMatcher
 import com.music.bitchord.data.model.UiState
 import com.music.bitchord.data.model.SearchHistoryEntity
@@ -199,7 +201,8 @@ fun SearchScreen(
     // appear as a dropdown beneath the text completions rather than floating
     // after the search has committed.
     val showTypeahead = typeaheadResults.isNotEmpty() && suggesting
-    val rankedSearchData = remember(query, results) {
+    val signalVersion by SmartRecommender.signalVersion.collectAsState()
+    val rankedSearchData = remember(query, results, signalVersion) {
         val raw = (results as? UiState.Success)?.data ?: emptyList()
         SmartRecommender.rankSearchResults(query, raw)
     }

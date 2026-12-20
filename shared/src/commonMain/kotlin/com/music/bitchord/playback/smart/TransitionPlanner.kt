@@ -342,22 +342,34 @@ private fun splitKey(key: String): Pair<Int?, String?> {
     return KEY_INDEX[parts.firstOrNull()] to parts.getOrNull(1)
 }
 
+private fun camelotIndex(semitones: Int, mode: String?): Int {
+    val isMinor = mode != null &&
+        (mode.startsWith("min", ignoreCase = true) || mode.equals("m", ignoreCase = true))
+    val relMajor = if (isMinor) (semitones + 3) % 12 else semitones
+    return (relMajor * 7) % 12
+}
+
 private fun keyDistance(left: String, right: String): Int? {
     val (leftIndex, leftMode) = splitKey(left)
     val (rightIndex, rightMode) = splitKey(right)
     if (leftIndex == null || rightIndex == null) return null
-    val pitchDistance = min((leftIndex - rightIndex + 12) % 12, (rightIndex - leftIndex + 12) % 12)
-    return pitchDistance + if (leftMode != null && rightMode != null && leftMode != rightMode) 1 else 0
+    val leftFifths = camelotIndex(leftIndex, leftMode)
+    val rightFifths = camelotIndex(rightIndex, rightMode)
+    val circleDist = min((leftFifths - rightFifths + 12) % 12, (rightFifths - leftFifths + 12) % 12)
+    return circleDist + if (leftMode != null && rightMode != null && leftMode != rightMode) 1 else 0
 }
 
 private fun harmonicallyCompatible(left: String, right: String): Boolean {
     val (leftIndex, leftMode) = splitKey(left)
     val (rightIndex, rightMode) = splitKey(right)
     if (leftIndex == null || rightIndex == null) return false
-    val distance = min((leftIndex - rightIndex + 12) % 12, (rightIndex - leftIndex + 12) % 12)
-    if (leftMode != null && rightMode != null && leftMode != rightMode) return distance <= 1
-    // A fifth is as close as a second here: it is the move every DJ makes.
-    return distance <= 2 || distance == 5
+    val sameMode = leftMode == null || rightMode == null || leftMode == rightMode
+    val leftFifths = camelotIndex(leftIndex, leftMode)
+    val rightFifths = camelotIndex(rightIndex, rightMode)
+    val circleDist = min((leftFifths - rightFifths + 12) % 12, (rightFifths - leftFifths + 12) % 12)
+    val pitchDist = min((leftIndex - rightIndex + 12) % 12, (rightIndex - leftIndex + 12) % 12)
+    // Exact, relative major/minor (circleDist == 0), +/-1 fifth, parallel, or whole-step same mode.
+    return circleDist == 0 || (sameMode && (circleDist == 1 || pitchDist <= 2)) || pitchDist == 0
 }
 
 /** A key the analyzer was not confident about is no key at all. */
@@ -1789,8 +1801,10 @@ private fun mixPlan(
             preferEarlier = true,
             minimum = earliestTransitionStart,
         )
-        finalIncomingCueTime =
-            max(0.0, incomingHandoffTime - (mixEnd - transitionStart) * incomingPlaybackRate)
+        finalIncomingCueTime = max(
+            nextAnalysis.audibleStartTime ?: 0.0,
+            incomingHandoffTime - (mixEnd - transitionStart) * incomingPlaybackRate,
+        )
     } else {
         val clamped = clamp(overlap, min(handoffSeconds, maximumOverlap), maximumOverlap)
         val actualOverlap = if (traits != null) wholeBars(clamped, beatSeconds, maximumOverlap) else clamped
