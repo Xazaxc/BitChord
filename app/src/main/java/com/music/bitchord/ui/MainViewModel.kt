@@ -3436,7 +3436,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 else -> {
                     val hasCookie = Innertube.cookie?.let { AuthStore.hasApiSid(it) } == true
-                    val ytResult = if (hasCookie) YtMusicRepository.browseSongs(browseId) else null
+                    // Always allow public InnerTube browse (albums, artists, podcasts, editorial VL playlists like RDCLAK...)
+                    // even when signed in via Firebase/OAuth without a SAPISID cookie.
+                    val ytResult = if (browseId != YtMusicRepository.LIKED_MUSIC) {
+                        YtMusicRepository.browseSongs(browseId)
+                    } else {
+                        null
+                    }
                     val ytPage = ytResult?.getOrNull()
                     if (ytPage != null && ytPage.songs.isNotEmpty()) {
                         ytPage.owned?.let { setPlaylistOwned(browseId, it) }
@@ -3461,18 +3467,48 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         if (merged.isNotEmpty()) {
                             UiState.Success(merged)
                         } else {
-                            val token = authStore.youtubeOAuthToken
-                            val oauthLiked = if (!token.isNullOrBlank()) {
+                            val email = authStore.firebaseEmail
+                            var token = authStore.youtubeOAuthToken
+                            var oauthLiked = if (!token.isNullOrBlank()) {
                                 com.music.bitchord.auth.YouTubeOAuthLibrary.fetchLibraryPage(token).getOrNull()?.likedSongs.orEmpty()
                             } else emptyList()
+                            if (oauthLiked.isEmpty() && !email.isNullOrBlank()) {
+                                val refreshed = (com.music.bitchord.auth.FirebaseGoogleSignInBridge.delegate
+                                    ?.authorizeYouTube(getApplication(), email) as? com.music.bitchord.auth.YouTubeOAuthOutcome.Granted)
+                                    ?.accessToken
+                                if (!refreshed.isNullOrBlank() && refreshed != token) {
+                                    token = refreshed
+                                    authStore.youtubeOAuthToken = refreshed
+                                    oauthLiked = com.music.bitchord.auth.YouTubeOAuthLibrary.fetchLibraryPage(refreshed)
+                                        .getOrNull()?.likedSongs.orEmpty()
+                                }
+                            }
                             if (oauthLiked.isNotEmpty()) UiState.Success(oauthLiked)
                             else UiState.Error(text(R.string.no_tracks_here))
                         }
                     } else if (browseId.startsWith("VL") && !authStore.youtubeOAuthToken.isNullOrBlank()) {
-                        com.music.bitchord.auth.YouTubeOAuthLibrary.fetchPlaylistSongs(
+                        val playlistTitleHint = title.ifBlank { subtitle }
+                        var oauthRes = com.music.bitchord.auth.YouTubeOAuthLibrary.fetchPlaylistSongs(
                             authStore.youtubeOAuthToken!!,
                             browseId,
-                        ).fold(
+                            playlistTitleHint = playlistTitleHint,
+                        )
+                        val errMsg = oauthRes.exceptionOrNull()?.message.orEmpty()
+                        val email = authStore.firebaseEmail
+                        if ((errMsg.contains("401") || errMsg.contains("403")) && !email.isNullOrBlank()) {
+                            val refreshed = (com.music.bitchord.auth.FirebaseGoogleSignInBridge.delegate
+                                ?.authorizeYouTube(getApplication(), email) as? com.music.bitchord.auth.YouTubeOAuthOutcome.Granted)
+                                ?.accessToken
+                            if (!refreshed.isNullOrBlank() && refreshed != authStore.youtubeOAuthToken) {
+                                authStore.youtubeOAuthToken = refreshed
+                                oauthRes = com.music.bitchord.auth.YouTubeOAuthLibrary.fetchPlaylistSongs(
+                                    refreshed,
+                                    browseId,
+                                    playlistTitleHint = playlistTitleHint,
+                                )
+                            }
+                        }
+                        oauthRes.fold(
                             onSuccess = { songs ->
                                 if (songs.isEmpty()) UiState.Error(text(R.string.no_tracks_here))
                                 else UiState.Success(songs.withArtwork(thumbnailUrl ?: artwork))

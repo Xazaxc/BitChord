@@ -557,11 +557,28 @@ object Innertube {
      *   that needs YouTube's titles in one fixed language to read them, rather
      *   than to show them.
      */
-    suspend fun browse(browseId: String, params: String? = null, language: String? = null): JsonObject =
-        postMusic("browse", language = language) {
-            put("browseId", browseId)
-            params?.let { put("params", it) }
+    suspend fun browse(browseId: String, params: String? = null, language: String? = null): JsonObject {
+        val isPrivatePage = browseId.startsWith("FEmusic_liked") ||
+            browseId.startsWith("FEmusic_library") ||
+            browseId == "FEmusic_history"
+        return try {
+            postMusic("browse", language = language) {
+                put("browseId", browseId)
+                params?.let { put("params", it) }
+            }
+        } catch (t: Throwable) {
+            val isAuthRejection = t.message?.let { it.contains("401") || it.contains("403") } == true
+            if (cookie != null && !isPrivatePage && isAuthRejection) {
+                // Retry public playlists, albums, artists, and podcasts anonymously if cookie is stale.
+                postMusicAnonymous("browse") {
+                    put("browseId", browseId)
+                    params?.let { put("params", it) }
+                }
+            } else {
+                throw t
+            }
         }
+    }
 
     /**
      * The same page as [browse], asked as the Android Music client.

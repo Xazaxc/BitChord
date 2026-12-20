@@ -21,6 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 
 /**
@@ -82,15 +83,17 @@ abstract class MediaWidget : AppWidgetProvider() {
         /** Redraws every placed widget of any kind, including the 4x1 bar. */
         fun refresh(context: Context) {
             val app = context.applicationContext
+            val seq = renderSeq.incrementAndGet()
             MediaWidgetPill.refresh(app)
             scope.launch {
                 val manager = runCatching { AppWidgetManager.getInstance(app) }.getOrNull() ?: return@launch
                 for ((provider, fallbackWidthDp) in PROVIDERS) {
+                    if (seq != renderSeq.get()) return@launch
                     val ids = runCatching {
                         manager.getAppWidgetIds(ComponentName(app, provider))
                     }.getOrNull()
                     if (ids == null || ids.isEmpty()) continue
-                    render(app, ids, fallbackWidthDp, deadline = null)
+                    render(app, ids, fallbackWidthDp, deadline = null, seq = seq)
                 }
             }
         }
@@ -100,17 +103,19 @@ abstract class MediaWidget : AppWidgetProvider() {
             ids: IntArray,
             fallbackWidthDp: Int,
             deadline: Long?,
+            seq: Long = renderSeq.incrementAndGet(),
         ) {
             val manager = runCatching { AppWidgetManager.getInstance(context) }.getOrNull() ?: return
             val snapshot = MediaWidgetSnapshot.load(context)
             val artKey = snapshot.artworkUrl?.takeIf { it.isNotBlank() }
             for (id in ids) {
+                if (seq != renderSeq.get()) return
                 val budget = when (deadline) {
                     null -> RENDER_TIMEOUT_MS
                     else -> minOf(RENDER_TIMEOUT_MS, deadline - SystemClock.elapsedRealtime())
                 }
                 if (budget <= 0L) return
-                withTimeoutOrNull(budget) { render(context, manager, id, snapshot, artKey, fallbackWidthDp) }
+                withTimeoutOrNull(budget) { render(context, manager, id, snapshot, artKey, fallbackWidthDp, seq) }
             }
         }
 
@@ -121,13 +126,15 @@ abstract class MediaWidget : AppWidgetProvider() {
             snapshot: MediaWidgetSnapshot,
             artKey: String?,
             fallbackWidthDp: Int,
+            seq: Long,
         ) {
             val size = measure(context, manager, id, fallbackWidthDp)
             val bgKey = artKey ?: KEY_NO_ARTWORK
-            val cachedBg = MediaWidgetArt.peekCard(bgKey, size.widthPx, size.heightPx, size.cornerRadiusPx)
+            val cachedBg = MediaWidgetArt.peekCard(bgKey, size.widthPx, size.heightPx, size.cornerRadiusPx, CARD_ALPHA)
             val cachedThumb = artKey?.let {
                 MediaWidgetArt.peekRoundedSquare(it, size.thumbSizePx, size.thumbRadiusPx)
             }
+            if (seq != renderSeq.get()) return
             if (cachedBg == null || (artKey != null && cachedThumb == null)) {
                 val interimThumb = if (artKey == null) null else (cachedThumb ?: lastThumb[id])
                 manager.push(id, views(context, snapshot, size, cachedBg ?: lastBg[id], interimThumb))
@@ -139,6 +146,7 @@ abstract class MediaWidget : AppWidgetProvider() {
                 heightPx = size.heightPx,
                 cornerRadiusPx = size.cornerRadiusPx,
                 key = artKey,
+                alpha = CARD_ALPHA,
             )
             val thumb = if (artKey == null) {
                 null
@@ -151,6 +159,7 @@ abstract class MediaWidget : AppWidgetProvider() {
                     key = artKey,
                 )
             }
+            if (seq != renderSeq.get()) return
             lastBg[id] = bg
             if (thumb != null) lastThumb[id] = thumb else lastThumb.remove(id)
             manager.push(id, views(context, snapshot, size, bg, thumb))
@@ -178,10 +187,11 @@ abstract class MediaWidget : AppWidgetProvider() {
                 if (snapshot.hasTrack) snapshot.title else context.getString(R.string.widget_nothing_played),
             )
             if (size.wide) {
-                views.setTextViewText(R.id.widget_artist, snapshot.artist)
+                val artist = MediaWidgetSnapshot.cleanArtist(snapshot.artist)
+                views.setTextViewText(R.id.widget_artist, artist)
                 views.setViewVisibility(
                     R.id.widget_artist,
-                    if (snapshot.artist.isBlank()) View.GONE else View.VISIBLE,
+                    if (artist.isBlank()) View.GONE else View.VISIBLE,
                 )
                 views.setViewVisibility(R.id.widget_like, if (snapshot.canLike) View.VISIBLE else View.GONE)
                 views.setImageViewResource(
@@ -345,6 +355,7 @@ abstract class MediaWidget : AppWidgetProvider() {
             intArrayOf(R.id.widget_like, R.id.widget_shuffle)
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        private val renderSeq = AtomicLong(0L)
 
         private const val RENDER_TIMEOUT_MS = 8_000L
         private const val BROADCAST_BUDGET_MS = 8_000L
@@ -352,6 +363,7 @@ abstract class MediaWidget : AppWidgetProvider() {
         private val lastBg = ConcurrentHashMap<Int, Bitmap>()
         private val lastThumb = ConcurrentHashMap<Int, Bitmap>()
 
+        private const val CARD_ALPHA = 255
         private const val MAX_BG_BITMAP_PX = 640f
         private const val MAX_THUMB_PX = 360
 

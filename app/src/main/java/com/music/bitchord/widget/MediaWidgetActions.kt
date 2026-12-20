@@ -38,6 +38,22 @@ class MediaWidgetActions : BroadcastReceiver() {
         val action = intent.action?.takeIf { it in ACTIONS } ?: return
         val app = context.applicationContext
 
+        // Immediately reflect toggle/like/shuffle taps on every widget so buttons feel instant
+        // and stay synchronized with the app; PlaybackService reconciles authoritative state right after.
+        val current = MediaWidgetSnapshot.load(app)
+        if (current.hasTrack) {
+            val optimistic = when (action) {
+                ACTION_TOGGLE -> current.copy(isPlaying = !current.isPlaying)
+                ACTION_LIKE -> if (current.canLike) current.copy(isLiked = !current.isLiked) else current
+                ACTION_SHUFFLE -> current.copy(shuffleEnabled = !current.shuffleEnabled)
+                else -> null
+            }
+            if (optimistic != null && optimistic != current) {
+                MediaWidgetSnapshot.save(app, optimistic)
+                MediaWidget.refresh(app)
+            }
+        }
+
         // Held open across the connect: a controller that arrives after the
         // broadcast has returned arrives in a process that may already be gone.
         val pending = goAsync()

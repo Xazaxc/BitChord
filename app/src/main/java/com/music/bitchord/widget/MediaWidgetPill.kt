@@ -9,9 +9,6 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Bundle
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
 import android.view.View
 import android.widget.RemoteViews
 import com.music.bitchord.MainActivity
@@ -23,12 +20,16 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 
 /**
- * The 4x1 Spotify/Apple Music-style rounded player bar widget: adaptive cover palette
- * backdrop, crisp rounded-square album cover, bold title + soft artist, and Like /
- * Previous / white circular Play-Pause / Next / Shuffle controls.
+ * The 4x1 Spotify/Apple Music-style player bar: solid adaptive artwork palette card,
+ * bold rounded-square cover art, clean 2-line Title + Artist (with " - Topic" stripped),
+ * subtle BitChord wave emblem, and responsive 5-button transport anchored by a white Play CTA.
+ *
+ * Uses an atomic [renderSeq] generation guard so slow earlier renders never overwrite newer
+ * track or play/pause state updates.
  */
 class MediaWidgetPill : AppWidgetProvider() {
 
@@ -57,9 +58,10 @@ class MediaWidgetPill : AppWidgetProvider() {
     private fun renderAsync(context: Context, ids: IntArray) {
         val pending = goAsync()
         val app = context.applicationContext
+        val seq = renderSeq.incrementAndGet()
         scope.launch {
             try {
-                render(app, ids)
+                render(app, ids, seq)
             } finally {
                 runCatching { pending.finish() }
             }
@@ -70,17 +72,18 @@ class MediaWidgetPill : AppWidgetProvider() {
 
         internal fun refresh(context: Context) {
             val app = context.applicationContext
+            val seq = renderSeq.incrementAndGet()
             scope.launch {
                 val manager = runCatching { AppWidgetManager.getInstance(app) }.getOrNull() ?: return@launch
                 val ids = runCatching {
                     manager.getAppWidgetIds(ComponentName(app, MediaWidgetPill::class.java))
                 }.getOrNull()
                 if (ids == null || ids.isEmpty()) return@launch
-                render(app, ids)
+                render(app, ids, seq)
             }
         }
 
-        private suspend fun render(context: Context, ids: IntArray) {
+        private suspend fun render(context: Context, ids: IntArray, seq: Long) {
             val manager = runCatching { AppWidgetManager.getInstance(context) }.getOrNull() ?: return
             val snapshot = MediaWidgetSnapshot.load(context)
             val artKey = snapshot.artworkUrl?.takeIf { it.isNotBlank() }
@@ -90,6 +93,7 @@ class MediaWidgetPill : AppWidgetProvider() {
             val heightPx = resources.getDimensionPixelSize(R.dimen.widget_pill_height)
             val cornerRadiusPx = resources.getDimension(R.dimen.widget_corner_radius)
             for (id in ids) {
+                if (seq != renderSeq.get()) return
                 val rawWidthPx = widthPx(context, manager, id)
                 val bgScale = if (rawWidthPx > MAX_BG_WIDTH_PX) MAX_BG_WIDTH_PX.toFloat() / rawWidthPx else 1f
                 val bgW = (rawWidthPx * bgScale).roundToInt().coerceAtLeast(1)
@@ -125,6 +129,7 @@ class MediaWidgetPill : AppWidgetProvider() {
                     )
                     thumb to body
                 } ?: continue
+                if (seq != renderSeq.get()) return
                 val (thumb, body) = drawn
                 lastThumb = thumb
                 lastBody[id] = body
@@ -160,22 +165,13 @@ class MediaWidgetPill : AppWidgetProvider() {
                 views.setInt(R.id.widget_pill_bg, "setBackgroundResource", 0)
             }
 
-            val label: CharSequence = when {
-                !snapshot.hasTrack -> context.getString(R.string.widget_nothing_played)
-                snapshot.artist.isBlank() -> snapshot.title
-                else -> SpannableStringBuilder(snapshot.title).apply {
-                    val start = length
-                    append(" · ")
-                    append(snapshot.artist)
-                    setSpan(
-                        ForegroundColorSpan(ARTIST_COLOR),
-                        start,
-                        length,
-                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-                    )
-                }
-            }
-            views.setTextViewText(R.id.widget_title, label)
+            views.setTextViewText(
+                R.id.widget_title,
+                if (snapshot.hasTrack) snapshot.title else context.getString(R.string.widget_nothing_played),
+            )
+            val artist = if (snapshot.hasTrack) MediaWidgetSnapshot.cleanArtist(snapshot.artist) else ""
+            views.setTextViewText(R.id.widget_artist, artist)
+            views.setViewVisibility(R.id.widget_artist, if (artist.isBlank()) View.GONE else View.VISIBLE)
 
             views.setImageViewResource(
                 R.id.widget_toggle,
@@ -262,6 +258,7 @@ class MediaWidgetPill : AppWidgetProvider() {
         )
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        private val renderSeq = AtomicLong(0L)
 
         @Volatile
         private var lastThumb: Bitmap? = null
@@ -270,8 +267,7 @@ class MediaWidgetPill : AppWidgetProvider() {
         private const val FALLBACK_WIDTH_DP = 250
         private const val MAX_WIDTH_PX = 1_600
         private const val MAX_BG_WIDTH_PX = 640
-        private const val PILL_ALPHA = 242
-        private const val ARTIST_COLOR = 0xB8FFFFFF.toInt()
+        private const val PILL_ALPHA = 255
         private const val RENDER_TIMEOUT_MS = 8_000L
 
         private const val ALPHA_ENABLED = 255

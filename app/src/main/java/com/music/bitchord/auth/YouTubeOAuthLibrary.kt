@@ -18,7 +18,7 @@ import okhttp3.Request
 
 /**
  * Fetches the signed-in listener's YouTube / YouTube Music profile and library
- * (playlists, liked tracks, and subscriptions) using Google Play Services' native
+ * (playlists, liked songs, covers, and podcasts) using Google Play Services' native
  * OAuth access token — zero WebView or website login required.
  */
 object YouTubeOAuthLibrary {
@@ -27,6 +27,12 @@ object YouTubeOAuthLibrary {
         val likedCount: Int,
         val playlistTitles: List<String>,
     )
+
+    private enum class ContentKind {
+        MUSIC,
+        PODCAST,
+        REJECT,
+    }
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -80,7 +86,7 @@ object YouTubeOAuthLibrary {
                 val thumb = bestThumb(snippet["thumbnails"]?.jsonObject)
                 ShelfItem(
                     title = title,
-                    subtitle = count?.let { "$it lagu" } ?: "Playlist",
+                    subtitle = count?.let { "$it items" } ?: "Playlist",
                     thumbnailUrl = thumb,
                     videoId = null,
                     browseId = "VL$id",
@@ -105,20 +111,23 @@ object YouTubeOAuthLibrary {
                             ?.mapNotNull { it.jsonPrimitive.content }
                             .orEmpty()
                         val title = snippet["title"]?.jsonPrimitive?.content ?: return@mapNotNull null
-                        val artist = snippet["channelTitle"]?.jsonPrimitive?.content.orEmpty()
-                        val isMusicOrPodcast = isMusicOrPodcastVideo(
+                        val artist = snippet["channelTitle"]?.jsonPrimitive?.content
+                            ?.removeSuffix(" - Topic").orEmpty()
+                        val kind = classifyContent(
                             categoryId = categoryId,
                             topics = topics,
                             title = title,
                             channelTitle = artist,
+                            inPodcastPlaylist = false,
                         )
-                        if (!isMusicOrPodcast) return@mapNotNull null
+                        if (kind == ContentKind.REJECT) return@mapNotNull null
                         val thumb = bestThumb(snippet["thumbnails"]?.jsonObject)
                         Song(
                             videoId = videoId,
                             title = title,
                             artist = artist,
                             thumbnailUrl = thumb,
+                            isPodcast = kind == ContentKind.PODCAST,
                         )
                     }
                 }
@@ -129,7 +138,7 @@ object YouTubeOAuthLibrary {
                     add(
                         ShelfItem(
                             title = "Liked Music",
-                            subtitle = "${likedSongs.size} lagu",
+                            subtitle = "${likedSongs.size} items",
                             thumbnailUrl = likedSongs.firstOrNull()?.thumbnailUrl,
                             videoId = null,
                             browseId = com.music.bitchord.data.YtMusicRepository.LIKED_MUSIC,
@@ -152,7 +161,11 @@ object YouTubeOAuthLibrary {
         }
     }
 
-    suspend fun fetchPlaylistSongs(accessToken: String, rawPlaylistId: String): Result<List<Song>> = withContext(Dispatchers.IO) {
+    suspend fun fetchPlaylistSongs(
+        accessToken: String,
+        rawPlaylistId: String,
+        playlistTitleHint: String = "",
+    ): Result<List<Song>> = withContext(Dispatchers.IO) {
         runCatching {
             val playlistId = rawPlaylistId.removePrefix("VL")
             val req = Request.Builder()
@@ -164,7 +177,7 @@ object YouTubeOAuthLibrary {
                 resp.body?.string().orEmpty()
             }
             val items = json.parseToJsonElement(body).jsonObject["items"]?.jsonArray.orEmpty()
-            items.mapNotNull { el ->
+            val rawSongs = items.mapNotNull { el ->
                 val obj = el.jsonObject
                 val snippet = obj["snippet"]?.jsonObject ?: return@mapNotNull null
                 val videoId = snippet["resourceId"]?.jsonObject?.get("videoId")?.jsonPrimitive?.content
@@ -175,7 +188,7 @@ object YouTubeOAuthLibrary {
                     ?: return@mapNotNull null
                 val artist = snippet["videoOwnerChannelTitle"]?.jsonPrimitive?.content
                     ?.removeSuffix(" - Topic")
-                    ?: snippet["channelTitle"]?.jsonPrimitive?.content.orEmpty()
+                    ?: snippet["channelTitle"]?.jsonPrimitive?.content?.removeSuffix(" - Topic").orEmpty()
                 val thumb = bestThumb(snippet["thumbnails"]?.jsonObject)
                 Song(
                     videoId = videoId,
@@ -184,8 +197,55 @@ object YouTubeOAuthLibrary {
                     thumbnailUrl = thumb,
                 )
             }
+            if (rawSongs.isEmpty()) return@runCatching emptyList()
+
+            val playlistIsPodcast = PODCAST_PATTERN.containsMatchIn(playlistTitleHint)
+            // Enrich with categoryId and topicDetails in one batched request so playlists keep
+            // songs, covers, and podcast episodes (with video) while hiding tutorials/vlogs/food vlogs.
+            val metaById = fetchVideoMetadata(accessToken, rawSongs.map { it.videoId })
+            rawSongs.mapNotNull { song ->
+                val meta = metaById[song.videoId]
+                val kind = classifyContent(
+                    categoryId = meta?.categoryId,
+                    topics = meta?.topics.orEmpty(),
+                    title = song.title,
+                    channelTitle = song.artist,
+                    inPodcastPlaylist = playlistIsPodcast,
+                )
+                when (kind) {
+                    ContentKind.REJECT -> null
+                    ContentKind.PODCAST -> song.copy(isPodcast = true)
+                    ContentKind.MUSIC -> song
+                }
+            }
         }
     }
+
+    private data class VideoMeta(val categoryId: String?, val topics: List<String>)
+
+    private fun fetchVideoMetadata(accessToken: String, ids: List<String>): Map<String, VideoMeta> =
+        runCatching {
+            val joined = ids.distinct().take(50).joinToString(",")
+            if (joined.isBlank()) return@runCatching emptyMap()
+            val req = Request.Builder()
+                .url("https://www.googleapis.com/youtube/v3/videos?part=snippet,topicDetails&id=$joined")
+                .header("Authorization", "Bearer $accessToken")
+                .build()
+            val body = Http.client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching emptyMap()
+                resp.body?.string().orEmpty()
+            }
+            val items = json.parseToJsonElement(body).jsonObject["items"]?.jsonArray.orEmpty()
+            items.mapNotNull { el ->
+                val obj = el.jsonObject
+                val id = obj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                val categoryId = obj["snippet"]?.jsonObject?.get("categoryId")?.jsonPrimitive?.content
+                val topics = obj["topicDetails"]?.jsonObject?.get("topicCategories")?.jsonArray
+                    ?.mapNotNull { it.jsonPrimitive.content }
+                    .orEmpty()
+                id to VideoMeta(categoryId, topics)
+            }.toMap()
+        }.getOrDefault(emptyMap())
 
     suspend fun fetchSummary(accessToken: String): Result<LibrarySummary> =
         fetchLibraryPage(accessToken).map { page ->
@@ -198,43 +258,55 @@ object YouTubeOAuthLibrary {
             )
         }
 
-    private fun isMusicOrPodcastVideo(
+    /**
+     * Strict classifier keeping **songs, song covers, and podcasts** (preserving podcast video)
+     * while removing tutorials, learning videos, food vlogs, gaming, and general vlogs.
+     *
+     * Podcast signals are evaluated *before* topic rejections so comedy/entertainment/society
+     * podcasts are never accidentally hidden.
+     */
+    private fun classifyContent(
         categoryId: String?,
         topics: List<String>,
         title: String,
         channelTitle: String,
-    ): Boolean {
-        // YouTube Data API v3 categoryId "10" is strictly Music.
-        if (categoryId == "10") return true
-        // Reject pure non-music topics when categoryId != 10 (vlogs/podcasts are allowed).
-        val nonMusicTopics = listOf(
-            "Video_game", "Gaming", "Sports", "Technology", "Television", "Food", "Tourism",
-            "Entertainment", "Film", "News", "Politics", "Comedy", "Beauty", "Fashion", "Auto", "Pets",
-        )
-        if (topics.any { t -> nonMusicTopics.any { bad -> t.contains(bad, ignoreCase = true) } }) {
-            return false
+        inPodcastPlaylist: Boolean,
+    ): ContentKind {
+        val combined = "$title $channelTitle"
+        val lower = combined.lowercase()
+
+        // 1. Podcast detection FIRST (beats Entertainment/Comedy/Society Wikipedia topics).
+        val hasPodcastTopic = topics.any { t ->
+            t.contains("Podcast", ignoreCase = true) ||
+                t.contains("Talk_show", ignoreCase = true) ||
+                t.contains("Radio_program", ignoreCase = true)
         }
-        val musicOrPodcastTopics = listOf(
-            "wikipedia.org/wiki/Music", "wikipedia.org/wiki/Song", "wikipedia.org/wiki/Album",
-            "wikipedia.org/wiki/Musician", "wikipedia.org/wiki/Pop_music", "wikipedia.org/wiki/Hip_hop",
-            "wikipedia.org/wiki/Rock_music", "wikipedia.org/wiki/Electronic_music", "Podcast",
-        )
-        if (topics.any { t -> musicOrPodcastTopics.any { ok -> t.contains(ok, ignoreCase = true) } }) {
-            return true
+        if (hasPodcastTopic || inPodcastPlaylist || PODCAST_PATTERN.containsMatchIn(combined)) {
+            if (!TUTORIAL_OR_FOOD_REJECT.containsMatchIn(combined)) {
+                return ContentKind.PODCAST
+            }
         }
-        val combined = "$title $channelTitle".lowercase()
-        return combined.contains("podcast") ||
-            combined.contains("official audio") ||
-            combined.contains("official music") ||
-            combined.contains("official video") ||
-            combined.contains("lyric") ||
-            combined.contains(" m/v") ||
-            combined.contains(" mv") ||
-            combined.contains("vevo") ||
-            combined.contains("live session") ||
-            combined.contains("tiny desk") ||
-            combined.contains("full album") ||
-            combined.contains(" - topic")
+
+        // 2. Explicit Music / Official releases (exempt from noisy vlog/tutorial heuristics).
+        val hasStrongMusicSignal = categoryId == "10" ||
+            lower.contains(" - topic") ||
+            lower.contains("official audio") ||
+            lower.contains("official music") ||
+            lower.contains("vevo")
+        if (hasStrongMusicSignal) return ContentKind.MUSIC
+
+        // 3. Reject tutorials, learning videos, food vloggers, gaming, and general vlogs.
+        if (NON_MUSIC_REJECT.containsMatchIn(combined)) return ContentKind.REJECT
+
+        // 4. Keep Music Wikipedia topics and covers / official videos / lyrics / live sessions.
+        val hasMusicTopic = topics.any { t ->
+            MUSIC_TOPICS.any { ok -> t.contains(ok, ignoreCase = true) }
+        }
+        if (hasMusicTopic || MUSIC_OR_COVER_PATTERN.containsMatchIn(combined)) {
+            return ContentKind.MUSIC
+        }
+
+        return ContentKind.REJECT
     }
 
     private fun bestThumb(thumbs: JsonObject?): String? = thumbs?.let {
@@ -242,4 +314,40 @@ object YouTubeOAuthLibrary {
             ?: it["medium"]?.jsonObject?.get("url")?.jsonPrimitive?.content
             ?: it["default"]?.jsonObject?.get("url")?.jsonPrimitive?.content
     }
+
+    private val MUSIC_TOPICS = listOf(
+        "wikipedia.org/wiki/Music",
+        "wikipedia.org/wiki/Song",
+        "wikipedia.org/wiki/Album",
+        "wikipedia.org/wiki/Musician",
+        "wikipedia.org/wiki/Pop_music",
+        "wikipedia.org/wiki/Hip_hop",
+        "wikipedia.org/wiki/Rock_music",
+        "wikipedia.org/wiki/Electronic_music",
+        "wikipedia.org/wiki/Singing",
+        "wikipedia.org/wiki/Jazz",
+        "wikipedia.org/wiki/Rhythm_and_blues",
+        "wikipedia.org/wiki/Soul_music",
+        "wikipedia.org/wiki/Indie_music",
+    )
+
+    private val PODCAST_PATTERN = Regex(
+        """\b(?:podcast|eps?\.?\s*\d+|episode\s*\d*|ngobrol|obrolan|talk\s*show|talkshow|interview|wawancara|audiobook|close\s+the\s+door|podkesmas|raditya\s+dika|deddy\s+corbuzier|curhat\s+bang|pwk|suara\s+berkelas)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val MUSIC_OR_COVER_PATTERN = Regex(
+        """\b(?:official\s+video|music\s+video|lyrics?|lirik|m/v|mv|live\s+session|tiny\s+desk|full\s+album|acoustic|remix|cover|karaoke|instrumental|unplugged|mashup)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val TUTORIAL_OR_FOOD_REJECT = Regex(
+        """\b(?:tutorial|how\s+to|cara\s+\w+|belajar|kursus|course|lesson|walkthrough|coding|programming|excel|photoshop|figma|matematika|fisika|kimia|unboxing|tips\s*(?:&|dan)\s*trik|review\s+(?:hp|laptop|gadget|kamera|makanan)|mukbang|food\s*vlog|kuliner|street\s*food|resep|recipe|masak|cooking|makan\s+(?:besar|enak|murah|pedas))\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val NON_MUSIC_REJECT = Regex(
+        """\b(?:tutorial|how\s+to|cara\s+\w+|belajar|kursus|course|lesson|walkthrough|coding|programming|excel|photoshop|figma|matematika|fisika|kimia|unboxing|tips\s*(?:&|dan)\s*trik|review\s+(?:hp|laptop|gadget|kamera|produk|makanan)|mukbang|food\s*vlog|kuliner|street\s*food|resep|recipe|masak|cooking|makan\s+(?:besar|enak|murah|pedas)|daily\s*vlog|a\s*day\s*in\s*my\s*life|travel\s*vlog|mini\s*vlog|vlog\s*#?\d*|gameplay|playthrough|mobile\s*legends|valorant|minecraft|genshin|fortnite|pubg|roblox|skincare|makeup|ootd|haul|prank|reaction|reacting\s+to|shorts)\b""",
+        RegexOption.IGNORE_CASE,
+    )
 }

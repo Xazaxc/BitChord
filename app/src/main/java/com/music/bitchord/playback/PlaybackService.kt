@@ -1740,12 +1740,50 @@ class PlaybackService : MediaLibraryService() {
         runCatching { SmartPlaybackController.refreshDeviceContext(this) }
         scope.launch { runCatching { SmartCacheManager.trimIfNeeded(this@PlaybackService) } }
 
+        val baseNotificationProvider = DefaultMediaNotificationProvider.Builder(this)
+            .setChannelId(CHANNEL_ID)
+            .setChannelName(R.string.playback_channel_name)
+            .build()
+            .apply { setSmallIcon(R.drawable.ic_notification_logo) }
+
         setMediaNotificationProvider(
-            DefaultMediaNotificationProvider.Builder(this)
-                .setChannelId(CHANNEL_ID)
-                .setChannelName(R.string.playback_channel_name)
-                .build()
-                .apply { setSmallIcon(R.drawable.ic_notification_logo) },
+            object : androidx.media3.session.MediaNotification.Provider {
+                override fun createNotification(
+                    mediaSession: MediaSession,
+                    mediaButtonPreferences: ImmutableList<CommandButton>,
+                    actionFactory: androidx.media3.session.MediaNotification.ActionFactory,
+                    onNotificationChangedCallback: androidx.media3.session.MediaNotification.Provider.Callback,
+                ): androidx.media3.session.MediaNotification {
+                    val mediaNotif = baseNotificationProvider.createNotification(
+                        mediaSession,
+                        mediaButtonPreferences,
+                        actionFactory,
+                        onNotificationChangedCallback,
+                    )
+                    // Universal silent background hints for OS live capsules, dynamic islands,
+                    // ongoing media bars, and Android 16 promoted ongoing updates.
+                    val n = mediaNotif.notification
+                    n.visibility = android.app.Notification.VISIBILITY_PUBLIC
+                    n.category = android.app.Notification.CATEGORY_TRANSPORT
+                    n.flags = n.flags or android.app.Notification.FLAG_ONLY_ALERT_ONCE
+                    if (mediaSession.player.playWhenReady) {
+                        n.flags = n.flags or android.app.Notification.FLAG_ONGOING_EVENT
+                    }
+                    n.extras?.putBoolean("android.requestPromotedOngoing", true)
+                    n.extras?.putBoolean("android.showWhen", false)
+                    return mediaNotif
+                }
+
+                override fun handleCustomCommand(
+                    session: MediaSession,
+                    action: String,
+                    extras: Bundle,
+                ): Boolean = baseNotificationProvider.handleCustomCommand(session, action, extras)
+
+                override fun getNotificationChannelInfo():
+                    androidx.media3.session.MediaNotification.Provider.NotificationChannelInfo =
+                    baseNotificationProvider.getNotificationChannelInfo()
+            },
         )
 
         // Both the player screen and notification route their Shuffle command
@@ -2656,7 +2694,7 @@ class PlaybackService : MediaLibraryService() {
                 ?: LyricsRepository.lyrics(
                     videoId = song.videoId,
                     title = song.title,
-                    artist = song.artist,
+                    artist = MediaWidgetSnapshot.cleanArtist(song.artist),
                     durationMs = durationMs,
                     album = song.albumName,
                     sources = AppSettings.lyricsSources.value,
@@ -7610,7 +7648,7 @@ class PlaybackService : MediaLibraryService() {
         val snapshot = MediaWidgetSnapshot(
             mediaId = song.videoId,
             title = song.title,
-            artist = song.artist,
+            artist = MediaWidgetSnapshot.cleanArtist(song.artist),
             artworkUrl = song.thumbnailUrl,
             // playWhenReady, not isPlaying — see MediaWidgetSnapshot.isPlaying.
             // Through the session player, which answers for Cast or the watch

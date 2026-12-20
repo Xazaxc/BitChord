@@ -100,6 +100,11 @@ internal data class MediaWidgetSnapshot(
         fun prefs(context: Context) =
             context.getSharedPreferences("bitchord_widget", Context.MODE_PRIVATE)
 
+        fun cleanArtist(raw: String): String =
+            raw.replace(TOPIC_SUFFIX, "").trim()
+
+        private val TOPIC_SUFFIX = Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE)
+
         private const val KEY_MEDIA_ID = "media_id"
         private const val KEY_TITLE = "title"
         private const val KEY_ARTIST = "artist"

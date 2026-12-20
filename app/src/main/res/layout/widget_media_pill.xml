@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  The 4x1 Spotify/Apple Music-style rounded player bar: adaptive cover palette backdrop
-  (widget_pill_bg), sharp rounded-square album cover (widget_art), bold title with soft
-  artist inline text, and all 5 actions with a solid white circular Play/Pause CTA.
+  The 4x1 Spotify/Apple Music-style player bar: opaque adaptive cover palette card,
+  bold 62dp rounded-square cover art, clean 2-line Title + Artist with subtle emblem,
+  and balanced responsive 5-button controls anchored by a crisp white circular Play CTA.
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -27,8 +27,10 @@
             android:layout_height="match_parent"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingLeft="9dp"
-            android:paddingRight="10dp">
+            android:paddingLeft="10dp"
+            android:paddingTop="6dp"
+            android:paddingRight="10dp"
+            android:paddingBottom="6dp">
 
             <ImageView
                 android:id="@+id/widget_art"
@@ -40,29 +42,59 @@
 
             <LinearLayout
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:layout_marginLeft="10dp"
                 android:layout_weight="1"
                 android:gravity="center_vertical"
                 android:orientation="vertical">
 
-                <TextView
-                    android:id="@+id/widget_title"
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingLeft="2dp"
+                    android:paddingRight="2dp">
+
+                    <TextView
+                        android:id="@+id/widget_title"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:fontFamily="@font/sf_pro_display_bold"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:textColor="#FFFFFFFF"
+                        android:textSize="14sp" />
+
+                    <ImageView
+                        android:layout_width="14dp"
+                        android:layout_height="9dp"
+                        android:layout_marginLeft="6dp"
+                        android:alpha="0.72"
+                        android:contentDescription="@string/app_name"
+                        android:src="@drawable/ic_logo" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/widget_artist"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
                     android:ellipsize="end"
-                    android:fontFamily="@font/sf_pro_display_bold"
+                    android:fontFamily="@font/sf_pro_display_regular"
                     android:includeFontPadding="false"
                     android:maxLines="1"
-                    android:paddingLeft="4dp"
-                    android:paddingRight="4dp"
-                    android:textColor="#FFFFFFFF"
-                    android:textSize="14sp" />
+                    android:paddingLeft="2dp"
+                    android:paddingRight="18dp"
+                    android:textColor="#C8FFFFFF"
+                    android:textSize="11.5sp" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="@dimen/widget_play_pill"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginTop="3dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
@@ -92,7 +124,7 @@
                     <FrameLayout
                         android:layout_width="0dp"
                         android:layout_height="1dp"
-                        android:layout_weight="0.6" />
+                        android:layout_weight="0.45" />
 
                     <ImageView
                         android:id="@+id/widget_toggle"
@@ -106,7 +138,7 @@
                     <FrameLayout
                         android:layout_width="0dp"
                         android:layout_height="1dp"
-                        android:layout_weight="0.6" />
+                        android:layout_weight="0.45" />
 
                     <ImageView
                         android:id="@+id/widget_next"
