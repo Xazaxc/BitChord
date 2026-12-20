@@ -240,6 +240,18 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
         }
     }
 
+    private val idleReleaseHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val idleReleaseModels = Runnable {
+        executor.execute {
+            if (running.isEmpty()) {
+                tracker.release()
+                vocals.release()
+            }
+        }
+    }
+
+    private val MODEL_IDLE_TTL_MS = 90_000L
+
     /**
      * What is known about [trackId] right now: never a computation, never a
      * block. Returns an empty analysis for anything not yet finished, which
@@ -501,8 +513,8 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
                 // transitions. Released the moment nothing is in flight; reloading costs under a
                 // second against an analysis that already takes several.
                 if (running.isEmpty()) {
-                    tracker.release()
-                    vocals.release()
+                    idleReleaseHandler.removeCallbacks(idleReleaseModels)
+                    idleReleaseHandler.postDelayed(idleReleaseModels, MODEL_IDLE_TTL_MS)
                 }
             }
         }

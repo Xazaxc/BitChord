@@ -9,6 +9,9 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.View
 import android.widget.RemoteViews
 import com.music.bitchord.MainActivity
@@ -165,13 +168,25 @@ class MediaWidgetPill : AppWidgetProvider() {
                 views.setInt(R.id.widget_pill_bg, "setBackgroundResource", 0)
             }
 
-            views.setTextViewText(
-                R.id.widget_title,
-                if (snapshot.hasTrack) snapshot.title else context.getString(R.string.widget_nothing_played),
-            )
-            val artist = if (snapshot.hasTrack) MediaWidgetSnapshot.cleanArtist(snapshot.artist) else ""
-            views.setTextViewText(R.id.widget_artist, artist)
-            views.setViewVisibility(R.id.widget_artist, if (artist.isBlank()) View.GONE else View.VISIBLE)
+            val titleText: CharSequence = when {
+                !snapshot.hasTrack -> context.getString(R.string.widget_nothing_played)
+                else -> {
+                    val artist = MediaWidgetSnapshot.cleanArtist(snapshot.artist)
+                    if (artist.isBlank()) snapshot.title
+                    else SpannableStringBuilder(snapshot.title).apply {
+                        val start = length
+                        append(" · ")
+                        append(artist)
+                        setSpan(
+                            ForegroundColorSpan(ARTIST_COLOR),
+                            start,
+                            length,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                        )
+                    }
+                }
+            }
+            views.setTextViewText(R.id.widget_title, titleText)
 
             views.setImageViewResource(
                 R.id.widget_toggle,
@@ -268,6 +283,7 @@ class MediaWidgetPill : AppWidgetProvider() {
         private const val MAX_WIDTH_PX = 1_600
         private const val MAX_BG_WIDTH_PX = 640
         private const val PILL_ALPHA = 255
+        private const val ARTIST_COLOR = 0xB8FFFFFF.toInt()
         private const val RENDER_TIMEOUT_MS = 8_000L
 
         private const val ALPHA_ENABLED = 255

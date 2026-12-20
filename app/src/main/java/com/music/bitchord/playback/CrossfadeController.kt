@@ -1383,6 +1383,18 @@ class CrossfadeController(
         if (currentItem.isVideoOrigin || nextItem.isVideoOrigin) return
         requestAnalysis(currentItem, duration)
         requestAnalysis(nextItem, nextItemDurationMs(nextIndex, nextItem))
+        // Also warm one track further ahead so AutoMix stays ready across rapid skips.
+        val afterNextIndex = player.currentTimeline.getNextWindowIndex(
+            nextIndex,
+            player.repeatMode,
+            player.shuffleModeEnabled,
+        )
+        if (afterNextIndex != C.INDEX_UNSET && afterNextIndex != nextIndex) {
+            val afterNextItem = player.getMediaItemAt(afterNextIndex)
+            if (!afterNextItem.isVideoOrigin) {
+                requestAnalysis(afterNextItem, nextItemDurationMs(afterNextIndex, afterNextItem))
+            }
+        }
     }
 
     /**

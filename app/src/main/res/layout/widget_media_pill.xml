@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  The 4x1 Spotify/Apple Music-style player bar: opaque adaptive cover palette card,
-  bold 62dp rounded-square cover art, clean 2-line Title + Artist with subtle emblem,
-  and balanced responsive 5-button controls anchored by a crisp white circular Play CTA.
+  The 4x1 Spotify/Apple Music-style player bar: fits every 1-row launcher cell (68dp)
+  with zero overlap or clipping even at larger font scales. Two clean rows beside a
+  crisp 52dp rounded-square cover: Title · Artist + emblem over 5 responsive buttons.
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -27,7 +27,7 @@
             android:layout_height="match_parent"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingLeft="10dp"
+            android:paddingLeft="8dp"
             android:paddingTop="6dp"
             android:paddingRight="10dp"
             android:paddingBottom="6dp">
@@ -42,7 +42,7 @@
 
             <LinearLayout
                 android:layout_width="0dp"
-                android:layout_height="match_parent"
+                android:layout_height="wrap_content"
                 android:layout_marginLeft="10dp"
                 android:layout_weight="1"
                 android:gravity="center_vertical"
@@ -66,30 +66,16 @@
                         android:includeFontPadding="false"
                         android:maxLines="1"
                         android:textColor="#FFFFFFFF"
-                        android:textSize="14sp" />
+                        android:textSize="13.5sp" />
 
                     <ImageView
-                        android:layout_width="14dp"
+                        android:layout_width="13dp"
                         android:layout_height="9dp"
                         android:layout_marginLeft="6dp"
                         android:alpha="0.72"
                         android:contentDescription="@string/app_name"
                         android:src="@drawable/ic_logo" />
                 </LinearLayout>
-
-                <TextView
-                    android:id="@+id/widget_artist"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="1dp"
-                    android:ellipsize="end"
-                    android:fontFamily="@font/sf_pro_display_regular"
-                    android:includeFontPadding="false"
-                    android:maxLines="1"
-                    android:paddingLeft="2dp"
-                    android:paddingRight="18dp"
-                    android:textColor="#C8FFFFFF"
-                    android:textSize="11.5sp" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -104,7 +90,7 @@
                         android:layout_height="@dimen/widget_button_pill"
                         android:background="@drawable/widget_transport_button"
                         android:contentDescription="@string/like"
-                        android:padding="6dp"
+                        android:padding="5dp"
                         android:src="@drawable/ic_widget_star" />
 
                     <FrameLayout
@@ -118,13 +104,13 @@
                         android:layout_height="@dimen/widget_button_pill"
                         android:background="@drawable/widget_transport_button"
                         android:contentDescription="@string/widget_previous"
-                        android:padding="4dp"
+                        android:padding="3dp"
                         android:src="@drawable/ic_widget_previous" />
 
                     <FrameLayout
                         android:layout_width="0dp"
                         android:layout_height="1dp"
-                        android:layout_weight="0.45" />
+                        android:layout_weight="0.4" />
 
                     <ImageView
                         android:id="@+id/widget_toggle"
@@ -132,13 +118,13 @@
                         android:layout_height="@dimen/widget_play_pill"
                         android:background="@drawable/widget_play_circle"
                         android:contentDescription="@string/widget_play"
-                        android:padding="7dp"
+                        android:padding="6dp"
                         android:src="@drawable/ic_widget_play_dark" />
 
                     <FrameLayout
                         android:layout_width="0dp"
                         android:layout_height="1dp"
-                        android:layout_weight="0.45" />
+                        android:layout_weight="0.4" />
 
                     <ImageView
                         android:id="@+id/widget_next"
@@ -146,7 +132,7 @@
                         android:layout_height="@dimen/widget_button_pill"
                         android:background="@drawable/widget_transport_button"
                         android:contentDescription="@string/widget_next"
-                        android:padding="4dp"
+                        android:padding="3dp"
                         android:src="@drawable/ic_widget_next" />
 
                     <FrameLayout
@@ -160,7 +146,7 @@
                         android:layout_height="@dimen/widget_button_pill"
                         android:background="@drawable/widget_transport_button"
                         android:contentDescription="@string/shuffle_off"
-                        android:padding="6dp"
+                        android:padding="5dp"
                         android:src="@drawable/ic_widget_shuffle" />
                 </LinearLayout>
             </LinearLayout>

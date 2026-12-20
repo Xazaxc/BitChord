@@ -13,24 +13,19 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import com.music.bitchord.playback.ACTION_TOGGLE_FAVORITE
 import com.music.bitchord.playback.ACTION_TOGGLE_SHUFFLE
 import com.music.bitchord.playback.PlaybackService
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.ArrayDeque
 
 /**
- * The widget's transport buttons.
+ * Reliable, spam-safe widget action dispatcher.
  *
- * Playback is reached by **binding** the session, never by starting it. That is
- * the whole reason this is possible at all: `startService` and
- * `startForegroundService` are refused from the background on API 26+ and 31+,
- * and a tap on a home-screen widget is the background — but `bindService` is not
- * restricted, and a `MediaController` binds. Same handshake the app itself uses,
- * from [rememberMediaController][com.music.bitchord.playback.rememberMediaController].
- *
- * Binding also creates [PlaybackService] when needed; its bounded persisted
- * queue is restored before the controller connects, so widget playback works
- * after process death without serializing the full live queue on progress ticks.
+ * Uses a single process-wide [MediaController] connection and a serialized command queue
+ * with explicit desired play/pause state so rapid Pause -> Play -> Pause taps never pile up
+ * competing bindings, never hold multiple overlapping [goAsync] windows, and never execute
+ * out of order.
  */
 class MediaWidgetActions : BroadcastReceiver() {
 
@@ -38,99 +33,43 @@ class MediaWidgetActions : BroadcastReceiver() {
         val action = intent.action?.takeIf { it in ACTIONS } ?: return
         val app = context.applicationContext
 
-        // Immediately reflect toggle/like/shuffle taps on every widget so buttons feel instant
-        // and stay synchronized with the app; PlaybackService reconciles authoritative state right after.
-        val current = MediaWidgetSnapshot.load(app)
-        if (current.hasTrack) {
-            val optimistic = when (action) {
-                ACTION_TOGGLE -> current.copy(isPlaying = !current.isPlaying)
-                ACTION_LIKE -> if (current.canLike) current.copy(isLiked = !current.isLiked) else current
-                ACTION_SHUFFLE -> current.copy(shuffleEnabled = !current.shuffleEnabled)
-                else -> null
-            }
-            if (optimistic != null && optimistic != current) {
-                MediaWidgetSnapshot.save(app, optimistic)
-                MediaWidget.refresh(app)
-            }
-        }
-
-        // Held open across the connect: a controller that arrives after the
-        // broadcast has returned arrives in a process that may already be gone.
-        val pending = goAsync()
-        val handler = Handler(Looper.getMainLooper())
-        val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
-        val future = MediaController.Builder(app, token).buildAsync()
-
-        val done = AtomicBoolean(false)
-        fun release() {
-            if (!done.compareAndSet(false, true)) return
-            MediaController.releaseFuture(future)
-            runCatching { pending.finish() }
-        }
-
-        future.addListener(
-            {
-                runCatching { future.get() }.getOrNull()?.let { controller ->
-                    runCatching { controller.execute(action) }
+        synchronized(queueLock) {
+            val current = MediaWidgetSnapshot.load(app)
+            if (current.hasTrack) {
+                val nextSnapshot = when (action) {
+                    ACTION_TOGGLE -> {
+                        val target = !(desiredPlaying ?: current.isPlaying)
+                        desiredPlaying = target
+                        current.copy(isPlaying = target)
+                    }
+                    ACTION_LIKE -> if (current.canLike) current.copy(isLiked = !current.isLiked) else current
+                    ACTION_SHUFFLE -> current.copy(shuffleEnabled = !current.shuffleEnabled)
+                    else -> null
                 }
-                // Not released on the spot. The command has been sent, but the
-                // service still has a stream to resolve before it goes foreground
-                // and can hold itself up; dropping the last binding inside that
-                // window is how a tap on play ends with a service that shut down
-                // instead of one that started playing.
-                handler.postDelayed(::release, SETTLE_MS)
-            },
-            ContextCompat.getMainExecutor(app),
-        )
-        // If the service never comes up, nothing above ever runs — and a
-        // PendingResult that is never finished is a broadcast the system waits out
-        // and then reports as not responding.
-        handler.postDelayed(::release, GIVE_UP_MS)
-    }
+                if (nextSnapshot != null && nextSnapshot != current) {
+                    MediaWidgetSnapshot.save(app, nextSnapshot)
+                    MediaWidget.refresh(app)
+                }
+            }
 
-    private fun MediaController.execute(action: String) {
-        // No live or restored queue means the buttons have nothing to control.
-        if (mediaItemCount == 0) return
-        when (action) {
-            ACTION_TOGGLE -> if (playWhenReady) {
-                pause()
-            } else {
-                // Sitting at the end of the queue, play() alone would set
-                // playWhenReady on a player with nowhere left to go.
-                if (playbackState == Player.STATE_ENDED) seekTo(0L)
-                prepareIfIdle()
-                play()
+            // Coalesce back-to-back toggle commands onto the final desired play state.
+            if (action == ACTION_TOGGLE) {
+                pendingQueue.removeAll { it == ACTION_TOGGLE }
+            } else if (pendingQueue.size >= MAX_QUEUED_ACTIONS) {
+                pendingQueue.removeFirst()
             }
-            // Skipping does not start anything that wasn't already started —
-            // skipping while paused leaves you paused, here as everywhere else.
-            // The prepare is so the new track actually loads, and so the session
-            // reports it and the widget follows.
-            ACTION_NEXT -> {
-                seekToNextMediaItem()
-                prepareIfIdle()
-            }
-            ACTION_PREVIOUS -> {
-                seekToPreviousMediaItem()
-                prepareIfIdle()
-            }
-            // The same session commands the notification's Favorite and Shuffle
-            // send, so the service does the work — optimistic like with a
-            // YouTube write behind it, shuffle as one queue transaction — and
-            // republishes the widget state when it has.
-            ACTION_LIKE -> sendCustomCommand(
-                SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY),
-                Bundle.EMPTY,
-            )
-            ACTION_SHUFFLE -> sendCustomCommand(
-                SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY),
-                Bundle.EMPTY,
-            )
+            pendingQueue.addLast(action)
         }
-    }
 
-    /** An idle player ignores transport commands until it is prepared. */
-    private fun MediaController.prepareIfIdle() {
-        if (playbackState == Player.STATE_IDLE) prepare()
+        // Dispatch quickly without stacking overlapping 2s BroadcastReceiver PendingResults.
+        val pending = goAsync()
+        mainHandler.post {
+            try {
+                pump(app)
+            } finally {
+                runCatching { pending.finish() }
+            }
+        }
     }
 
     companion object {
@@ -144,23 +83,148 @@ class MediaWidgetActions : BroadcastReceiver() {
         fun pendingIntent(context: Context, action: String): PendingIntent =
             PendingIntent.getBroadcast(
                 context,
-                // Distinct per action, so the buttons cannot collapse into
-                // one PendingIntent — extras are ignored when they are compared,
-                // and only the request code and the action tell them apart.
                 REQUEST_BASE + ACTIONS.indexOf(action),
                 Intent(context, MediaWidgetActions::class.java).setAction(action),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
+        private val mainHandler = Handler(Looper.getMainLooper())
+        private val queueLock = Any()
+        private val pendingQueue = ArrayDeque<String>()
+
+        @Volatile
+        private var desiredPlaying: Boolean? = null
+        private var activeFuture: ListenableFuture<MediaController>? = null
+        private var connecting = false
+
+        private val idleRelease = Runnable {
+            synchronized(queueLock) {
+                if (pendingQueue.isNotEmpty()) return@Runnable
+                val old = activeFuture
+                activeFuture = null
+                connecting = false
+                desiredPlaying = null
+                if (old != null) runCatching { MediaController.releaseFuture(old) }
+            }
+        }
+
+        private fun pump(app: Context) {
+            mainHandler.removeCallbacks(idleRelease)
+
+            val future = synchronized(queueLock) {
+                val existing = activeFuture
+                if (existing != null) {
+                    existing
+                } else {
+                    val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
+                    val created = MediaController.Builder(app, token).buildAsync()
+                    activeFuture = created
+                    connecting = true
+                    created.addListener(
+                        {
+                            synchronized(queueLock) { connecting = false }
+                            drain(app, created)
+                        },
+                        ContextCompat.getMainExecutor(app),
+                    )
+                    mainHandler.postDelayed(
+                        {
+                            val shouldDrop = synchronized(queueLock) {
+                                activeFuture === created && !created.isDone
+                            }
+                            if (shouldDrop) {
+                                synchronized(queueLock) {
+                                    activeFuture = null
+                                    connecting = false
+                                    pendingQueue.clear()
+                                    desiredPlaying = null
+                                }
+                                runCatching { MediaController.releaseFuture(created) }
+                            }
+                        },
+                        CONNECT_TIMEOUT_MS,
+                    )
+                    created
+                }
+            }
+
+            if (future.isDone) {
+                drain(app, future)
+            }
+        }
+
+        private fun drain(app: Context, future: ListenableFuture<MediaController>) {
+            val controller = runCatching { future.get() }.getOrNull()
+            if (controller == null) {
+                synchronized(queueLock) {
+                    if (activeFuture === future) {
+                        activeFuture = null
+                        connecting = false
+                    }
+                    pendingQueue.clear()
+                    desiredPlaying = null
+                }
+                runCatching { MediaController.releaseFuture(future) }
+                return
+            }
+
+            while (true) {
+                val (nextAction, targetPlay) = synchronized(queueLock) {
+                    if (pendingQueue.isEmpty()) return@synchronized null to null
+                    val act = pendingQueue.removeFirst()
+                    val want = if (act == ACTION_TOGGLE) desiredPlaying.also { desiredPlaying = null } else null
+                    act to want
+                }
+                if (nextAction == null) break
+                runCatching { controller.execute(nextAction, targetPlay) }
+            }
+
+            mainHandler.removeCallbacks(idleRelease)
+            mainHandler.postDelayed(idleRelease, IDLE_RELEASE_MS)
+        }
+
+        private fun MediaController.execute(action: String, targetPlaying: Boolean?) {
+            if (mediaItemCount == 0) return
+            when (action) {
+                ACTION_TOGGLE -> {
+                    val shouldPlay = targetPlaying ?: !playWhenReady
+                    if (shouldPlay) {
+                        if (playbackState == Player.STATE_ENDED) seekTo(0L)
+                        prepareIfIdle()
+                        play()
+                    } else {
+                        pause()
+                    }
+                }
+                ACTION_NEXT -> {
+                    seekToNextMediaItem()
+                    prepareIfIdle()
+                }
+                ACTION_PREVIOUS -> {
+                    seekToPreviousMediaItem()
+                    prepareIfIdle()
+                }
+                ACTION_LIKE -> sendCustomCommand(
+                    SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY),
+                    Bundle.EMPTY,
+                )
+                ACTION_SHUFFLE -> sendCustomCommand(
+                    SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY),
+                    Bundle.EMPTY,
+                )
+            }
+        }
+
+        private fun MediaController.prepareIfIdle() {
+            if (playbackState == Player.STATE_IDLE) prepare()
+        }
+
         private val ACTIONS =
             listOf(ACTION_TOGGLE, ACTION_NEXT, ACTION_PREVIOUS, ACTION_LIKE, ACTION_SHUFFLE)
 
         private const val REQUEST_BASE = 100
-
-        /** How long the binding is kept after the command, so the service can settle. */
-        private const val SETTLE_MS = 2_000L
-
-        /** Backstop for a session that never connects. Inside the broadcast window. */
-        private const val GIVE_UP_MS = 7_000L
+        private const val MAX_QUEUED_ACTIONS = 8
+        private const val IDLE_RELEASE_MS = 10_000L
+        private const val CONNECT_TIMEOUT_MS = 6_000L
     }
 }

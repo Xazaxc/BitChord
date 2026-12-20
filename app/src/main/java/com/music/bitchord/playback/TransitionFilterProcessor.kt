@@ -141,6 +141,7 @@ class TransitionFilterProcessor : BaseAudioProcessor() {
      * hears an echo out never holds one.
      */
     fun setEcho(delaySeconds: Float, send: Float, dry: Float) {
+        if (echoFormatRate <= 0 || echoFormatChannels <= 0) return
         if (delaySeconds != echoSeconds || !echoEngaged) {
             val frames = (delaySeconds.coerceIn(0f, MAX_ECHO_SECONDS) * echoFormatRate).toInt()
             val needed = frames * echoFormatChannels

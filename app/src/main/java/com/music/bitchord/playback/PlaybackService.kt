@@ -1760,17 +1760,41 @@ class PlaybackService : MediaLibraryService() {
                         actionFactory,
                         onNotificationChangedCallback,
                     )
-                    // Universal silent background hints for OS live capsules, dynamic islands,
-                    // ongoing media bars, and Android 16 promoted ongoing updates.
+                    // Mirror standard streaming-player media notification anatomy so OS dynamic
+                    // capsules, live alerts, ongoing bars, and Android 16 promoted updates surface
+                    // BitChord cleanly using documented Android APIs (never spoofing another app).
                     val n = mediaNotif.notification
+                    val isPlayingNow = mediaSession.player.playWhenReady
                     n.visibility = android.app.Notification.VISIBILITY_PUBLIC
                     n.category = android.app.Notification.CATEGORY_TRANSPORT
+                    n.color = com.music.bitchord.widget.MediaWidgetArt.lastDominantColor
                     n.flags = n.flags or android.app.Notification.FLAG_ONLY_ALERT_ONCE
-                    if (mediaSession.player.playWhenReady) {
-                        n.flags = n.flags or android.app.Notification.FLAG_ONGOING_EVENT
+                    if (isPlayingNow) {
+                        n.flags = n.flags or
+                            android.app.Notification.FLAG_ONGOING_EVENT or
+                            android.app.Notification.FLAG_NO_CLEAR
+                    } else {
+                        n.flags = n.flags and
+                            android.app.Notification.FLAG_ONGOING_EVENT.inv() and
+                            android.app.Notification.FLAG_NO_CLEAR.inv()
                     }
-                    n.extras?.putBoolean("android.requestPromotedOngoing", true)
-                    n.extras?.putBoolean("android.showWhen", false)
+                    val extras = n.extras
+                    if (extras != null) {
+                        extras.putBoolean(android.app.Notification.EXTRA_COLORIZED, true)
+                        extras.putBoolean("android.requestPromotedOngoing", true)
+                        extras.putBoolean("android.showWhen", false)
+                        if (extras.getCharSequence(android.app.Notification.EXTRA_SUB_TEXT).isNullOrBlank()) {
+                            extras.putCharSequence(
+                                android.app.Notification.EXTRA_SUB_TEXT,
+                                getString(R.string.app_name),
+                            )
+                        }
+                        val title = mediaSession.player.currentMediaItem?.mediaMetadata?.title?.toString()
+                        if (!title.isNullOrBlank()) {
+                            val chipText = if (title.length > 18) title.take(17) + "…" else title
+                            extras.putCharSequence("android.shortCriticalText", chipText)
+                        }
+                    }
                     return mediaNotif
                 }
 

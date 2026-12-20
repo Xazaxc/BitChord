@@ -315,6 +315,7 @@ internal object MediaWidgetArt {
         val midHue = (hue + 10f) % 360f
         val midSat = if (isNearNeutral) startSat * 0.9f else (startSat * 0.92f).coerceIn(0.24f, 0.62f)
         val mid = Color.HSVToColor(floatArrayOf(midHue, midSat, (startVal * 0.58f).coerceIn(0.15f, 0.30f)))
+        lastDominantColor = mid
 
         val endHue = (hue + 22f) % 360f
         val endSat = if (isNearNeutral) startSat * 0.8f else (startSat * 0.80f).coerceIn(0.18f, 0.50f)
@@ -407,6 +408,10 @@ internal object MediaWidgetArt {
     private val composites = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
+
+    @Volatile
+    var lastDominantColor: Int = 0xFF1A2230.toInt()
+        private set
 
     private val failures = ConcurrentHashMap<String, Long>()
 }

@@ -1,31 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Pre-API 31 rounded card silhouette; overridden by system_app_widget_background_radius on API 31+. -->
-    <dimen name="widget_corner_radius">24dp</dimen>
+    <dimen name="widget_corner_radius">22dp</dimen>
 
     <!-- Preserved legacy dimension names for compatibility. -->
     <dimen name="widget_band_compact">66dp</dimen>
     <dimen name="widget_band_wide">60dp</dimen>
     <dimen name="widget_band_padding">10dp</dimen>
 
-    <!-- Touch targets and glyphs for compact (2x2), wide (4x2), and pill (4x1) widgets. -->
-    <dimen name="widget_button_compact">34dp</dimen>
-    <dimen name="widget_button_wide">36dp</dimen>
-    <dimen name="widget_glyph_compact">20dp</dimen>
-    <dimen name="widget_glyph_wide">22dp</dimen>
+    <!-- Spacious, non-clipping touch targets across all font scales and launcher grids. -->
+    <dimen name="widget_button_compact">30dp</dimen>
+    <dimen name="widget_button_wide">32dp</dimen>
+    <dimen name="widget_glyph_compact">18dp</dimen>
+    <dimen name="widget_glyph_wide">20dp</dimen>
 
-    <dimen name="widget_play_compact">34dp</dimen>
-    <dimen name="widget_play_wide">40dp</dimen>
-    <dimen name="widget_play_pill">34dp</dimen>
+    <dimen name="widget_play_compact">32dp</dimen>
+    <dimen name="widget_play_wide">36dp</dimen>
+    <dimen name="widget_play_pill">32dp</dimen>
 
-    <dimen name="widget_art_compact">42dp</dimen>
-    <dimen name="widget_art_wide">52dp</dimen>
-    <dimen name="widget_thumb_radius_compact">10dp</dimen>
-    <dimen name="widget_thumb_radius_wide">12dp</dimen>
-    <dimen name="widget_thumb_radius_pill">12dp</dimen>
+    <dimen name="widget_art_compact">36dp</dimen>
+    <dimen name="widget_art_wide">46dp</dimen>
+    <dimen name="widget_thumb_radius_compact">9dp</dimen>
+    <dimen name="widget_thumb_radius_wide">11dp</dimen>
+    <dimen name="widget_thumb_radius_pill">10dp</dimen>
 
-    <!-- The 4x1 rounded player card: balanced height, bold rounded-square cover, crisp buttons. -->
-    <dimen name="widget_pill_height">82dp</dimen>
-    <dimen name="widget_pill_art">62dp</dimen>
-    <dimen name="widget_button_pill">30dp</dimen>
+    <!-- Compact 68dp height fits every 1-row launcher grid cleanly without top/bottom clipping. -->
+    <dimen name="widget_pill_height">68dp</dimen>
+    <dimen name="widget_pill_art">52dp</dimen>
+    <dimen name="widget_button_pill">29dp</dimen>
 </resources>
