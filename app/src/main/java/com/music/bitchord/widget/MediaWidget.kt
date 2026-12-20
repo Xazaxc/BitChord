@@ -83,7 +83,7 @@ abstract class MediaWidget : AppWidgetProvider() {
         const val WIDE_LAYOUT_MIN_DP = 215
 
         /** Redraws every placed widget of any kind, including the 4x1 bar. */
-        fun refresh(context: Context, snapshot: MediaWidgetSnapshot? = null) {
+        internal fun refresh(context: Context, snapshot: MediaWidgetSnapshot? = null) {
             val app = context.applicationContext
             val seq = renderSeq.incrementAndGet()
             MediaWidgetPill.refresh(app, snapshot)
