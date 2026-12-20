@@ -107,9 +107,9 @@ object InnertubeParser {
                 } else {
                     val fallback = cardCredits.firstOrNull { it.first === renderer }?.second
                     parseResponsiveListItem(renderer, fallback ?: Credits())?.let { song ->
-                        // The mixed All page stays music-only; the dedicated Videos
-                        // filter is the one place music-video uploads belong.
-                        if (song.isVideo == includeVideos && seen.add("v:${song.videoId}")) {
+                        // The mixed All page stays music-only; inside the dedicated Videos tab
+                        // accept every returned row even when musicVideoType wasn't populated.
+                        if ((includeVideos || !song.isVideo) && seen.add("v:${song.videoId}")) {
                             add(SearchResult.Track(song))
                         }
                     }
@@ -185,12 +185,12 @@ object InnertubeParser {
 
         val subtitle = columns.getOrNull(1)
             .o("musicResponsiveListItemFlexColumnRenderer").o("text").runs()
+        val isChannel = "ARTIST" in pageType || "USER_CHANNEL" in pageType || browseId.startsWith("UC")
         // A playlist/album billed as a video chart/compilation — "N videos"
         // in the subtitle, or "video" right in the title, e.g. "Daily Top
-        // Music Videos" — would have every row dropped by
-        // parseResponsiveListItem anyway, so skip the dead-end card rather
-        // than link to an empty page.
-        if (VIDEO_WORD.containsMatchIn(title) || VIDEO_WORD.containsMatchIn(subtitle)) return null
+        // Music Videos" — would have every row dropped anyway. Channels (UC...)
+        // are kept so searches like "NPR" / "NPR Music" surface clickable channels.
+        if (!isChannel && (VIDEO_WORD.containsMatchIn(title) || VIDEO_WORD.containsMatchIn(subtitle))) return null
 
         return BrowseItem(
             browseId = browseId,
@@ -200,7 +200,7 @@ object InnertubeParser {
                 .o("thumbnail").a("thumbnails").best(),
             type = when {
                 "ALBUM" in pageType -> BrowseType.ALBUM
-                "ARTIST" in pageType -> BrowseType.ARTIST
+                isChannel -> BrowseType.ARTIST
                 "PLAYLIST" in pageType || "PODCAST_SHOW" in pageType -> BrowseType.PLAYLIST
                 else -> BrowseType.OTHER
             },
@@ -1002,7 +1002,8 @@ object InnertubeParser {
         val title = renderer.o("title").runs()
         if (title.isBlank()) return null
         val subtitle = renderer.o("subtitle").runs()
-        if (VIDEO_WORD.containsMatchIn(title) || VIDEO_WORD.containsMatchIn(subtitle)) return null
+        val isChannel = "ARTIST" in pageType || "USER_CHANNEL" in pageType || browseId.startsWith("UC")
+        if (!isChannel && (VIDEO_WORD.containsMatchIn(title) || VIDEO_WORD.containsMatchIn(subtitle))) return null
 
         return BrowseItem(
             browseId = browseId,
@@ -1012,7 +1013,7 @@ object InnertubeParser {
                 .o("thumbnail").a("thumbnails").best(),
             type = when {
                 "ALBUM" in pageType -> BrowseType.ALBUM
-                "ARTIST" in pageType -> BrowseType.ARTIST
+                isChannel -> BrowseType.ARTIST
                 "PLAYLIST" in pageType || "PODCAST_SHOW" in pageType -> BrowseType.PLAYLIST
                 else -> BrowseType.OTHER
             },

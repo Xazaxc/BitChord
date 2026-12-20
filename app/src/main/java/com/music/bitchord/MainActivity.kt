@@ -1611,13 +1611,15 @@ private fun BitChordApp(
         if (pauseWhileResolving) c.pause()
         try {
             TrackLog.d("Player", "video switch requested for '${song.title}'", song.videoId)
-            val video = runCatching { YtMusicRepository.resolveVideo(song) }.getOrNull()
+            val resolveResult = runCatching { YtMusicRepository.resolveVideo(song) }
+            val video = resolveResult.getOrNull()
             val stillCurrent = c.currentMediaItemIndex == index &&
                 c.currentMediaItem?.mediaId == song.videoId
 
             if (video == null || video.videoId == song.videoId) {
-                TrackLog.w("Player", "video switch found no distinct video", song.videoId)
-                if (song.videoId !in missingVersions) missingVersions += song.videoId
+                TrackLog.w("Player", "video switch found no distinct video (err=${resolveResult.exceptionOrNull()?.message})", song.videoId)
+                // Only cache negative lookup when the resolver completed cleanly without throwing.
+                if (resolveResult.isSuccess && song.videoId !in missingVersions) missingVersions += song.videoId
                 if (stillCurrent) showQueueNotice(versionContext.getString(R.string.no_video_version))
                 if (stillCurrent && resumeAfterResolution) c.play()
                 return

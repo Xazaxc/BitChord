@@ -280,12 +280,12 @@ fun Song.toSongBundle(): Bundle = bundleOf(
     "playbackSource" to playbackSource,
     "playbackSourceType" to playbackSourceType?.name,
     "playbackSourceId" to playbackSourceId,
-    "isExplicit" to (isExplicit ?: false),
     "queueTier" to queueTier.name,
     "queueEntryId" to queueEntryId,
     // `bundleOf` has no overload for a list of strings, so the two halves of
     // the credits go in afterwards.
 ).apply {
+    if (isExplicit != null) putBoolean("isExplicit", isExplicit)
     putStringArrayList(ARTISTS_NAMES, ArrayList(artists.map { it.name }))
     putStringArrayList(ARTISTS_IDS, ArrayList(artists.map { it.browseId.orEmpty() }))
 }
@@ -315,7 +315,7 @@ fun songFromBundle(b: Bundle): Song {
         playbackSource = b.getString("playbackSource"),
         playbackSourceType = b.getString("playbackSourceType")?.let { runCatching { com.music.bitchord.data.model.PlaybackSourceType.valueOf(it) }.getOrNull() },
         playbackSourceId = b.getString("playbackSourceId"),
-        isExplicit = if (b.containsKey("isExplicit")) b.getBoolean("isExplicit") else null,
+        isExplicit = b.takeIf { it.containsKey("isExplicit") && it.get("isExplicit") is Boolean }?.getBoolean("isExplicit"),
         queueTier = queueTier,
         queueEntryId = b.getString("queueEntryId"),
     )
@@ -628,7 +628,7 @@ fun MediaItem.toSong() = Song(
     artists = mediaMetadata.extras?.artistsFromBundle() ?: emptyList(),
     albumId = mediaMetadata.extras?.getString(EXTRA_ALBUM_ID),
     albumName = mediaMetadata.albumTitle?.toString(),
-    isExplicit = mediaMetadata.extras?.takeIf { it.containsKey(EXTRA_EXPLICIT) }
+    isExplicit = mediaMetadata.extras?.takeIf { it.containsKey(EXTRA_EXPLICIT) && it.get(EXTRA_EXPLICIT) is Boolean }
         ?.getBoolean(EXTRA_EXPLICIT),
     isVideo = mediaMetadata.extras?.getBoolean(EXTRA_IS_VIDEO) == true,
     isVideoOrigin = mediaMetadata.extras?.getBoolean(EXTRA_VIDEO_ORIGIN) == true ||
@@ -951,13 +951,15 @@ fun Song.toMediaItem(): MediaItem {
                             EXTRA_ARTIST_ID to artistId,
                             EXTRA_ALBUM_ID to albumId,
                             EXTRA_SET_VIDEO_ID to setVideoId,
-                            EXTRA_EXPLICIT to isExplicit,
                             EXTRA_IS_VIDEO to isVideo,
                             EXTRA_VIDEO_ORIGIN to isVideoOrigin,
                             EXTRA_IS_PODCAST to isPodcast,
                             EXTRA_SOURCE_QUALITY to sourceQuality,
                             EXTRA_SOURCE_HI_RES to sourceHiRes,
-                        ),
+                        ).apply {
+                            // Omit when null so MediaItem.toSong() does not coerce unknown to false.
+                            if (isExplicit != null) putBoolean(EXTRA_EXPLICIT, isExplicit)
+                        },
                     )
                 }
             }

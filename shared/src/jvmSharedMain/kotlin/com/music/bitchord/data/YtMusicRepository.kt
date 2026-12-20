@@ -49,15 +49,17 @@ object YtMusicRepository {
     // answer makes the eventual player switch use the exact rendition whose
     // bytes were warmed, without repeating a 10–30 second catalogue search.
     private val audioVersionCache = ConcurrentHashMap<String, Song>()
-    // Cache for video version lookups from audio tracks (null means no video found).
-    private val videoVersionCache = ConcurrentHashMap<String, Song?>()
+    // Cache for video version lookups from audio tracks (original song acts as miss sentinel
+    // because ConcurrentHashMap forbids null values).
+    private val videoVersionCache = ConcurrentHashMap<String, Song>()
 
     // (from, to) -> YouTube's own alignment between two versions, kept for
     // both directions so switching back lines up without asking again.
     private val versionTimeMaps = ConcurrentHashMap<Pair<String, String>, VersionTimeMap>()
 
     fun cachedAudioVersion(videoId: String): Song? = audioVersionCache[videoId]
-    fun cachedVideoVersion(videoId: String): Song? = videoVersionCache[videoId]
+    fun cachedVideoVersion(videoId: String): Song? =
+        videoVersionCache[videoId]?.takeIf { it.videoId != videoId }
 
     /**
      * Records the audio row chosen for [videoId] by a caller that did not find
@@ -534,26 +536,39 @@ object YtMusicRepository {
      */
     suspend fun resolveVideo(song: Song): Song? {
         if (song.isVideo) return null
-        videoVersionCache[song.videoId]?.let { return it }
+        videoVersionCache[song.videoId]?.let { cached ->
+            return cached.takeIf { it.videoId != song.videoId }
+        }
         officialVersion(song, wantAudio = false)?.let { video ->
             videoVersionCache[song.videoId] = video
             return video
         }
         val target = TrackMatcher.targetOf(song)
+        var searchFailed = false
         for (query in TrackMatcher.queries(target)) {
-            val candidates = search(query, SearchFilter.VIDEOS)
-                .getOrNull()
+            val res = search(query, SearchFilter.VIDEOS)
+            if (res.isFailure) {
+                searchFailed = true
+                continue
+            }
+            val candidates = res.getOrNull()
                 ?.filterIsInstance<SearchResult.Track>()
                 ?.map { it.song }
                 .orEmpty()
-            TrackMatcher.best(candidates, target)?.let { match ->
+                .filter { it.videoId != song.videoId }
+            val match = TrackMatcher.best(candidates, target)
+                ?: TrackMatcher.bestVideoForAudio(candidates, target)
+            if (match != null) {
                 Log.d(TAG, "video switch: '${song.title}' -> '${match.title}' ($query)")
-                videoVersionCache[song.videoId] = match
-                return match
+                val video = match.copy(isVideo = true)
+                videoVersionCache[song.videoId] = video
+                return video
             }
         }
-        Log.w(TAG, "video switch: no video match for '${song.title}' by '${song.artist}'")
-        videoVersionCache[song.videoId] = null
+        Log.w(TAG, "video switch: no video match for '${song.title}' by '${song.artist}' (searchFailed=$searchFailed)")
+        if (!searchFailed) {
+            videoVersionCache[song.videoId] = song
+        }
         return null
     }
 

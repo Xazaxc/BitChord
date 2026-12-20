@@ -1,12 +1,16 @@
 package com.music.bitchord.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -1574,24 +1578,85 @@ internal fun FindYourMoodShelf(
     onShowAll: () -> Unit,
     seed: Int = 0,
 ) {
-    val moods = remember(seed) { TopPickMood.entries.filter { it.isCoreMood }.shuffled(Random(seed)) }
-    val rowState = rememberLazyListState()
-    LaunchedEffect(seed) { rowState.scrollToItem(0) }
-    Column(Modifier.padding(bottom = 8.dp)) {
+    // Use the full mood catalog so both rows still overflow and glide smoothly on landscape tablets too.
+    val allMoods = remember(seed) { TopPickMood.entries.shuffled(Random(seed)) }
+    val split = remember(allMoods) { (allMoods.size + 1) / 2 }
+    val topRow = remember(allMoods) { allMoods.subList(0, split) }
+    val bottomRow = remember(allMoods) { allMoods.subList(split, allMoods.size) }
+
+    Column(Modifier.padding(bottom = 12.dp)) {
         SectionHeader(stringResource(Res.string.find_your_mood), onShowAll = onShowAll, large = true)
-        ShelfRow(
-            state = rowState,
-            contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            items(moods, key = { it.name }) { mood ->
-                MoodTile(
-                    mood = mood,
-                    onClick = onClick,
-                    modifier = Modifier.width(SHELF_CARD_WIDTH),
-                    still = true,
-                )
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            MoodMarqueeRow(moods = topRow, initialDirection = 1f, seed = seed, onClick = onClick)
+            MoodMarqueeRow(moods = bottomRow, initialDirection = -1f, seed = seed, onClick = onClick)
+        }
+    }
+}
+
+@Composable
+private fun MoodMarqueeRow(
+    moods: List<TopPickMood>,
+    initialDirection: Float,
+    seed: Int,
+    onClick: (TopPickMood, String) -> Unit,
+) {
+    if (moods.isEmpty()) return
+    val rowState = rememberLazyListState()
+    var direction by remember(seed, initialDirection) { mutableFloatStateOf(initialDirection) }
+    var pausedUntil by remember { mutableStateOf(0L) }
+    val motionEnabled = LocalArtworkMotion.current
+
+    LaunchedEffect(seed, moods.size, initialDirection) {
+        if (initialDirection < 0f && moods.size > 1) {
+            rowState.scrollToItem((moods.size - 1).coerceAtLeast(0))
+        } else {
+            rowState.scrollToItem(0)
+        }
+    }
+
+    LaunchedEffect(rowState, motionEnabled, moods.size) {
+        if (!motionEnabled || moods.size <= 1) return@LaunchedEffect
+        while (true) {
+            delay(16L)
+            if (rowState.isScrollInProgress) continue
+            if (System.currentTimeMillis() < pausedUntil) continue
+            val moved = try {
+                rowState.scrollBy(direction * 0.9f)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                continue
             }
+            if (moved == 0f) {
+                direction = -direction
+                delay(220L)
+            }
+        }
+    }
+
+    LazyRow(
+        state = rowState,
+        contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.any { it.pressed }) {
+                            pausedUntil = System.currentTimeMillis() + 450L
+                        }
+                    }
+                }
+            },
+    ) {
+        items(moods, key = { it.name }) { mood ->
+            MoodCompactTile(
+                mood = mood,
+                onClick = onClick,
+                modifier = Modifier.width(196.dp),
+            )
         }
     }
 }
@@ -1642,13 +1707,20 @@ private fun MoodCompactTile(
             ),
         )
     }
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, label = "moodPillScale")
     Box(
         modifier = modifier
             .height(64.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(shape)
             .background(cardBrush)
             .border(1.dp, style.stroke.copy(alpha = 0.42f), shape)
-            .clickable { onClick(mood, title) },
+            .clickable(interactionSource = interactionSource, indication = null) { onClick(mood, title) },
     ) {
         // Subtle luminous sheen on top edge for depth without stiff boxy borders
         Box(

@@ -3522,6 +3522,9 @@ class PlaybackService : MediaLibraryService() {
 
         if (targetVideoId == null || targetVideoId == song.videoId) return
 
+        // Mirror ACTION_SWAP_VERSION so user-initiated video switches are never forced back to audio.
+        if (targetIsVideo) MusicOnlyPlayback.keep(targetVideoId) else MusicOnlyPlayback.letGo(song.videoId)
+
         val position = activePlayer.currentPosition
         val wasPlaying = activePlayer.isPlaying
         // The new item has a different id, so the transition callback must be

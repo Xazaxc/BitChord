@@ -4,6 +4,8 @@ import android.net.Uri
 import com.music.bitchord.data.Http
 import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.data.model.Account
+import com.music.bitchord.data.model.BrowseItem
+import com.music.bitchord.data.model.BrowseType
 import com.music.bitchord.data.model.HomeShelf
 import com.music.bitchord.data.model.LibraryPage
 import com.music.bitchord.data.model.ShelfItem
@@ -384,6 +386,75 @@ object YouTubeOAuthLibrary {
                 body.contains("ACCESS_TOKEN_SCOPE_INSUFFICIENT", ignoreCase = true) ||
                 body.contains("insufficient authentication scopes", ignoreCase = true)
             )
+
+    /**
+     * Searches YouTube channels by name (e.g. "NPR", "NPR Music", "KEXP", "The First Take")
+     * via YouTube Data API v3 so non-Topic music/cover/live/podcast channels appear as
+     * clickable artist cards with working Subscribe sync.
+     */
+    suspend fun searchChannels(
+        accessToken: String,
+        query: String,
+        maxResults: Int = 8,
+    ): Result<List<BrowseItem>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val trimmed = query.trim()
+            if (trimmed.length < 2) return@runCatching emptyList()
+            val req = Request.Builder()
+                .url("https://www.googleapis.com/youtube/v3/search?part=snippet&type=channel&maxResults=$maxResults&q=${Uri.encode(trimmed)}")
+                .header("Authorization", "Bearer $accessToken")
+                .build()
+            val body = Http.client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("YouTube Channel Search (${resp.code})")
+                resp.body?.string().orEmpty()
+            }
+            val items = json.parseToJsonElement(body).jsonObject["items"]?.jsonArray.orEmpty()
+            val rawChannels = items.mapNotNull { el ->
+                val obj = el.jsonObject
+                val id = obj["id"]?.jsonObject?.get("channelId")?.jsonPrimitive?.content
+                    ?.takeIf { it.startsWith("UC") } ?: return@mapNotNull null
+                val snippet = obj["snippet"]?.jsonObject ?: return@mapNotNull null
+                val title = snippet["title"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                val desc = snippet["description"]?.jsonPrimitive?.content.orEmpty()
+                RawSub(id, title, desc, bestThumb(snippet["thumbnails"]?.jsonObject))
+            }.distinctBy { it.channelId }
+            if (rawChannels.isEmpty()) return@runCatching emptyList()
+
+            val topicsById = fetchChannelTopics(accessToken, rawChannels.map { it.channelId })
+            val qLower = trimmed.lowercase()
+            rawChannels.mapNotNull { ch ->
+                val topics = topicsById[ch.channelId].orEmpty()
+                val titleLower = ch.title.lowercase()
+                val exactOrPrefix = titleLower == qLower || titleLower.startsWith(qLower) || qLower in titleLower
+                val hasMusicTopic = topics.any { t ->
+                    MUSIC_TOPICS.any { ok -> t.contains(ok, ignoreCase = true) } ||
+                        t.contains("Music", ignoreCase = true)
+                }
+                val hasPodcastTopic = topics.any { t ->
+                    t.contains("Podcast", ignoreCase = true) ||
+                        t.contains("Talk_show", ignoreCase = true) ||
+                        t.contains("Radio_program", ignoreCase = true)
+                }
+                val isMusic = hasMusicTopic || MUSIC_CHANNEL_PATTERN.containsMatchIn(ch.title)
+                val isPodcast = hasPodcastTopic || PODCAST_PATTERN.containsMatchIn(ch.title)
+                val rejected = !isMusic && !isPodcast && !exactOrPrefix &&
+                    NON_MUSIC_CHANNEL_REJECT.containsMatchIn("${ch.title} ${ch.description}")
+                if (rejected) return@mapNotNull null
+                if (!isMusic && !isPodcast && !exactOrPrefix) return@mapNotNull null
+                BrowseItem(
+                    browseId = ch.channelId,
+                    title = ch.title.removeSuffix(" - Topic").trim(),
+                    subtitle = when {
+                        isPodcast && !isMusic -> "Podcast channel"
+                        isMusic -> "Music channel"
+                        else -> "YouTube channel"
+                    },
+                    thumbnailUrl = ch.thumbnailUrl,
+                    type = BrowseType.ARTIST,
+                )
+            }
+        }
+    }
 
     suspend fun fetchSummary(accessToken: String): Result<LibrarySummary> =
         fetchLibraryPage(accessToken).map { page ->

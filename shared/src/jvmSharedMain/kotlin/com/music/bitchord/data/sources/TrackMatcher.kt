@@ -171,6 +171,38 @@ object TrackMatcher {
     }
 
     /**
+     * Video counterpart of [bestOfficialAudioForVideo]: matches an audio track to its
+     * official music video even when the video has a longer intro/outro or carries an
+     * explicit badge while the audio track's explicitness metadata was unset.
+     */
+    fun bestVideoForAudio(candidates: List<Song>, target: Target): Song? {
+        val wanted = parseTitle(target.title, target.artist)
+        if (wanted.core.isEmpty()) return null
+        return candidates
+            .mapNotNull { candidate ->
+                val got = parseTitle(candidate.title, candidate.artist)
+                if (wanted.core != got.core) return@mapNotNull null
+                val artist = artistScore(target.artist, candidate.artist) ?: return@mapNotNull null
+                val versionBonus = if (wanted.versions == got.versions) 500 else 0
+                val videoBonus = if (candidate.isVideo) 200 else 0
+                val officialBonus = if (
+                    candidate.title.contains("official", ignoreCase = true) ||
+                    candidate.title.contains("music video", ignoreCase = true) ||
+                    candidate.title.contains("m/v", ignoreCase = true) ||
+                    candidate.title.contains("mv", ignoreCase = true)
+                ) 250 else 0
+                val duration = target.durationSec?.let { expected ->
+                    secondsOf(candidate.durationText)?.let { actual -> -abs(expected - actual) }
+                        ?: -120
+                } ?: 0
+                candidate to (artist * 1_000 + versionBonus + officialBonus + videoBonus + duration)
+            }
+            .sortedByDescending { it.second }
+            .firstOrNull()
+            ?.first
+    }
+
+    /**
      * Every candidate that really is [target], most confident first.
      *
      * The whole list rather than the winner, because identity is not the only

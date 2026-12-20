@@ -3078,13 +3078,62 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // Signed in whenever there is an account: YouTube ranks a
                 // search by the listener's history, and an anonymous one is
                 // what filled results with songs the user never plays.
-                val result = YtMusicRepository.searchPage(request.query, request.filter, anonymous = false)
+                val wantsChannels = request.filter == SearchFilter.ALL || request.filter == SearchFilter.ARTISTS
+                val oauthToken = if (wantsChannels) authStore.youtubeOAuthToken else null
+                val (result, oauthChannels) = coroutineScope {
+                    val ytDeferred = async {
+                        YtMusicRepository.searchPage(request.query, request.filter, anonymous = false)
+                    }
+                    val channelsDeferred = if (!oauthToken.isNullOrBlank()) {
+                        async {
+                            var chRes = com.music.bitchord.auth.YouTubeOAuthLibrary.searchChannels(oauthToken, request.query)
+                            val chErr = chRes.exceptionOrNull()?.message.orEmpty()
+                            val email = authStore.firebaseEmail
+                            if ((chErr.contains("401") || chErr.contains("403")) && !email.isNullOrBlank()) {
+                                val refreshed = (com.music.bitchord.auth.FirebaseGoogleSignInBridge.delegate
+                                    ?.authorizeYouTube(getApplication(), email) as? com.music.bitchord.auth.YouTubeOAuthOutcome.Granted)
+                                    ?.accessToken
+                                if (!refreshed.isNullOrBlank() && refreshed != oauthToken) {
+                                    authStore.youtubeOAuthToken = refreshed
+                                    chRes = com.music.bitchord.auth.YouTubeOAuthLibrary.searchChannels(refreshed, request.query)
+                                }
+                            }
+                            chRes.getOrDefault(emptyList())
+                        }
+                    } else {
+                        null
+                    }
+                    ytDeferred.await() to (channelsDeferred?.await().orEmpty())
+                }
                 // A search that has been superseded shouldn't land on screen,
                 // whether it succeeded or failed.
                 if (request.requestId != newestRequestId.get()) return@collectLatest
                 _results.value = result.fold(
-                    onSuccess = { page -> published(page, key, request.requestId) },
-                    onFailure = { failure -> UiState.Error(failure.friendly()) },
+                    onSuccess = { page ->
+                        val mergedRows = if (oauthChannels.isEmpty()) {
+                            page.rows
+                        } else {
+                            val seenBrowse = page.rows
+                                .filterIsInstance<SearchResult.Browse>()
+                                .mapTo(HashSet()) { it.item.browseId }
+                            val extra = oauthChannels
+                                .filterNot { it.browseId in seenBrowse }
+                                .map { SearchResult.Browse(it) }
+                            page.rows + extra
+                        }
+                        published(page.copy(rows = mergedRows), key, request.requestId)
+                    },
+                    onFailure = { failure ->
+                        if (oauthChannels.isNotEmpty()) {
+                            val fallbackPage = com.music.bitchord.data.innertube.InnertubeParser.SearchPage(
+                                rows = oauthChannels.map { SearchResult.Browse(it) },
+                                continuation = null,
+                            )
+                            published(fallbackPage, key, request.requestId)
+                        } else {
+                            UiState.Error(failure.friendly())
+                        }
+                    },
                 )
             }
     }
@@ -3581,7 +3630,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                     null
                                 }
                             if (page.songs.isEmpty()) {
-                                UiState.Error(text(R.string.no_tracks_here))
+                                val uploadsSongs = if (browseId.startsWith("UC")) {
+                                    val email = authStore.firebaseEmail
+                                    var token = authStore.youtubeOAuthToken
+                                    if (token.isNullOrBlank() && !email.isNullOrBlank()) {
+                                        token = (com.music.bitchord.auth.FirebaseGoogleSignInBridge.delegate
+                                            ?.authorizeYouTube(getApplication(), email) as? com.music.bitchord.auth.YouTubeOAuthOutcome.Granted)
+                                            ?.accessToken?.also { authStore.youtubeOAuthToken = it }
+                                    }
+                                    if (!token.isNullOrBlank()) {
+                                        val uploadsId = "UU" + browseId.removePrefix("UC")
+                                        com.music.bitchord.auth.YouTubeOAuthLibrary
+                                            .fetchPlaylistSongs(token, uploadsId, playlistTitleHint = name)
+                                            .getOrDefault(emptyList())
+                                    } else emptyList()
+                                } else emptyList()
+                                if (uploadsSongs.isNotEmpty()) {
+                                    UiState.Success(uploadsSongs.withArtwork(thumbnailUrl ?: artwork))
+                                } else {
+                                    UiState.Error(text(R.string.no_tracks_here))
+                                }
                             } else {
                                 UiState.Success(page.songs.withArtwork(thumbnailUrl ?: artwork))
                             }
