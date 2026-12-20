@@ -21,6 +21,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -73,22 +75,30 @@ class MediaWidgetPill : AppWidgetProvider() {
 
     companion object {
 
-        internal fun refresh(context: Context) {
+        internal fun refresh(context: Context, snapshot: MediaWidgetSnapshot? = null) {
             val app = context.applicationContext
             val seq = renderSeq.incrementAndGet()
             scope.launch {
-                val manager = runCatching { AppWidgetManager.getInstance(app) }.getOrNull() ?: return@launch
-                val ids = runCatching {
-                    manager.getAppWidgetIds(ComponentName(app, MediaWidgetPill::class.java))
-                }.getOrNull()
-                if (ids == null || ids.isEmpty()) return@launch
-                render(app, ids, seq)
+                renderMutex.withLock {
+                    if (seq != renderSeq.get()) return@withLock
+                    val manager = runCatching { AppWidgetManager.getInstance(app) }.getOrNull() ?: return@withLock
+                    val ids = runCatching {
+                        manager.getAppWidgetIds(ComponentName(app, MediaWidgetPill::class.java))
+                    }.getOrNull()
+                    if (ids == null || ids.isEmpty()) return@withLock
+                    render(app, ids, seq, suppliedSnapshot = snapshot)
+                }
             }
         }
 
-        private suspend fun render(context: Context, ids: IntArray, seq: Long) {
+        private suspend fun render(
+            context: Context,
+            ids: IntArray,
+            seq: Long,
+            suppliedSnapshot: MediaWidgetSnapshot? = null,
+        ) {
             val manager = runCatching { AppWidgetManager.getInstance(context) }.getOrNull() ?: return
-            val snapshot = MediaWidgetSnapshot.load(context)
+            val snapshot = suppliedSnapshot ?: MediaWidgetSnapshot.load(context)
             val artKey = snapshot.artworkUrl?.takeIf { it.isNotBlank() }
             val resources = context.resources
             val thumbPx = resources.getDimensionPixelSize(R.dimen.widget_pill_art)
@@ -273,6 +283,7 @@ class MediaWidgetPill : AppWidgetProvider() {
         )
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        private val renderMutex = Mutex()
         private val renderSeq = AtomicLong(0L)
 
         @Volatile

@@ -17,21 +17,29 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.music.bitchord.playback.ACTION_TOGGLE_FAVORITE
 import com.music.bitchord.playback.ACTION_TOGGLE_SHUFFLE
 import com.music.bitchord.playback.PlaybackService
+import com.music.bitchord.playback.dispatchWidgetAction
 import java.util.ArrayDeque
 
 /**
  * Reliable, spam-safe widget action dispatcher.
  *
- * Uses a single process-wide [MediaController] connection and a serialized command queue
- * with explicit desired play/pause state so rapid Pause -> Play -> Pause taps never pile up
- * competing bindings, never hold multiple overlapping [goAsync] windows, and never execute
- * out of order.
+ * Fast path: when [PlaybackService] is alive in-process, dispatches directly on the main
+ * thread via [dispatchWidgetAction] so taps take effect instantaneously in strict FIFO order
+ * and the service pushes the single authoritative state back to every widget and app surface.
+ *
+ * Cold-start fallback: when the service process is dead, uses a single process-wide
+ * [MediaController] connection and a serialized command queue while holding [goAsync] until
+ * the connection drains or times out.
  */
 class MediaWidgetActions : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action?.takeIf { it in ACTIONS } ?: return
+        // Fast in-process path: zero MediaController bind, zero goAsync(), zero desync.
+        if (dispatchWidgetAction(action)) return
+
         val app = context.applicationContext
+        val pending = goAsync()
 
         synchronized(queueLock) {
             val current = MediaWidgetSnapshot.load(app)
@@ -48,7 +56,7 @@ class MediaWidgetActions : BroadcastReceiver() {
                 }
                 if (nextSnapshot != null && nextSnapshot != current) {
                     MediaWidgetSnapshot.save(app, nextSnapshot)
-                    MediaWidget.refresh(app)
+                    MediaWidget.refresh(app, nextSnapshot)
                 }
             }
 
@@ -59,17 +67,10 @@ class MediaWidgetActions : BroadcastReceiver() {
                 pendingQueue.removeFirst()
             }
             pendingQueue.addLast(action)
+            activePendingResults.addLast(pending)
         }
 
-        // Dispatch quickly without stacking overlapping 2s BroadcastReceiver PendingResults.
-        val pending = goAsync()
-        mainHandler.post {
-            try {
-                pump(app)
-            } finally {
-                runCatching { pending.finish() }
-            }
-        }
+        mainHandler.post { pump(app) }
     }
 
     companion object {
@@ -91,20 +92,28 @@ class MediaWidgetActions : BroadcastReceiver() {
         private val mainHandler = Handler(Looper.getMainLooper())
         private val queueLock = Any()
         private val pendingQueue = ArrayDeque<String>()
+        private val activePendingResults = ArrayDeque<PendingResult>()
 
         @Volatile
         private var desiredPlaying: Boolean? = null
         private var activeFuture: ListenableFuture<MediaController>? = null
-        private var connecting = false
 
         private val idleRelease = Runnable {
             synchronized(queueLock) {
                 if (pendingQueue.isNotEmpty()) return@Runnable
                 val old = activeFuture
                 activeFuture = null
-                connecting = false
                 desiredPlaying = null
                 if (old != null) runCatching { MediaController.releaseFuture(old) }
+            }
+        }
+
+        private fun finishPendingResults() {
+            val toFinish = synchronized(queueLock) {
+                ArrayList(activePendingResults).also { activePendingResults.clear() }
+            }
+            for (result in toFinish) {
+                runCatching { result.finish() }
             }
         }
 
@@ -119,12 +128,8 @@ class MediaWidgetActions : BroadcastReceiver() {
                     val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
                     val created = MediaController.Builder(app, token).buildAsync()
                     activeFuture = created
-                    connecting = true
                     created.addListener(
-                        {
-                            synchronized(queueLock) { connecting = false }
-                            drain(app, created)
-                        },
+                        { drain(app, created) },
                         ContextCompat.getMainExecutor(app),
                     )
                     mainHandler.postDelayed(
@@ -135,11 +140,11 @@ class MediaWidgetActions : BroadcastReceiver() {
                             if (shouldDrop) {
                                 synchronized(queueLock) {
                                     activeFuture = null
-                                    connecting = false
                                     pendingQueue.clear()
                                     desiredPlaying = null
                                 }
                                 runCatching { MediaController.releaseFuture(created) }
+                                finishPendingResults()
                             }
                         },
                         CONNECT_TIMEOUT_MS,
@@ -159,24 +164,28 @@ class MediaWidgetActions : BroadcastReceiver() {
                 synchronized(queueLock) {
                     if (activeFuture === future) {
                         activeFuture = null
-                        connecting = false
                     }
                     pendingQueue.clear()
                     desiredPlaying = null
                 }
                 runCatching { MediaController.releaseFuture(future) }
+                finishPendingResults()
                 return
             }
 
-            while (true) {
-                val (nextAction, targetPlay) = synchronized(queueLock) {
-                    if (pendingQueue.isEmpty()) return@synchronized null to null
-                    val act = pendingQueue.removeFirst()
-                    val want = if (act == ACTION_TOGGLE) desiredPlaying.also { desiredPlaying = null } else null
-                    act to want
+            try {
+                while (true) {
+                    val (nextAction, targetPlay) = synchronized(queueLock) {
+                        if (pendingQueue.isEmpty()) return@synchronized null to null
+                        val act = pendingQueue.removeFirst()
+                        val want = if (act == ACTION_TOGGLE) desiredPlaying.also { desiredPlaying = null } else null
+                        act to want
+                    }
+                    if (nextAction == null) break
+                    runCatching { controller.execute(nextAction, targetPlay) }
                 }
-                if (nextAction == null) break
-                runCatching { controller.execute(nextAction, targetPlay) }
+            } finally {
+                finishPendingResults()
             }
 
             mainHandler.removeCallbacks(idleRelease)

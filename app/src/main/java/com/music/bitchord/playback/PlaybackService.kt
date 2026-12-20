@@ -245,6 +245,20 @@ const val ACTION_TOGGLE_FAVORITE = "com.music.bitchord.action.TOGGLE_FAVORITE"
 /** Session command used by the media notification's and the 4×1 widget's Shuffle button. */
 const val ACTION_TOGGLE_SHUFFLE = "com.music.bitchord.action.TOGGLE_SHUFFLE"
 
+@Volatile
+private var activePlaybackService: PlaybackService? = null
+
+/**
+ * Routes widget transport taps directly into the live [PlaybackService] on the
+ * main thread without spinning up a [androidx.media3.session.MediaController]
+ * binding or a [android.content.BroadcastReceiver.PendingResult]. Returns
+ * `false` only when the service process is cold/destroyed.
+ */
+internal fun dispatchWidgetAction(action: String): Boolean {
+    val service = activePlaybackService ?: return false
+    return service.handleWidgetActionDirect(action)
+}
+
 /** Session actions exposed to Android Auto for the track that is playing. */
 const val ACTION_START_STATION = "com.music.bitchord.action.START_STATION"
 /** The car's Listen Together controls: start a party here, or leave the one this phone is in. */
@@ -1740,11 +1754,80 @@ class PlaybackService : MediaLibraryService() {
         runCatching { SmartPlaybackController.refreshDeviceContext(this) }
         scope.launch { runCatching { SmartCacheManager.trimIfNeeded(this@PlaybackService) } }
 
+        // Ensure the playback notification channel exposes public metadata on
+        // lockscreens, live alerts, and dynamic capsules from the very first post.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            val nm = getSystemService(android.app.NotificationManager::class.java)
+            if (nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
+                nm.createNotificationChannel(
+                    android.app.NotificationChannel(
+                        CHANNEL_ID,
+                        getString(R.string.playback_channel_name),
+                        android.app.NotificationManager.IMPORTANCE_LOW,
+                    ).apply {
+                        lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                        setShowBadge(false)
+                    },
+                )
+            }
+        }
+
         val baseNotificationProvider = DefaultMediaNotificationProvider.Builder(this)
             .setChannelId(CHANNEL_ID)
             .setChannelName(R.string.playback_channel_name)
             .build()
             .apply { setSmallIcon(R.drawable.ic_notification_logo) }
+
+        fun enrichMediaNotification(
+            mediaNotif: androidx.media3.session.MediaNotification,
+            session: MediaSession,
+        ): androidx.media3.session.MediaNotification {
+            // Mirror standard streaming-player media notification anatomy so OS dynamic
+            // capsules, live alerts, ongoing bars, and Android 16 promoted updates keep
+            // BitChord's song, clean artist, and Favorite state visible continuously using
+            // documented Android APIs (never spoofing another app).
+            val n = mediaNotif.notification
+            val p = session.player
+            val isPlayingNow = p.playWhenReady
+            val meta = p.currentMediaItem?.mediaMetadata
+            val title = meta?.title?.toString()?.takeIf { it.isNotBlank() }
+            val artist = meta?.artist?.toString()
+                ?.takeIf { it.isNotBlank() }
+                ?.let(MediaWidgetSnapshot::cleanArtist)
+            n.visibility = android.app.Notification.VISIBILITY_PUBLIC
+            n.category = android.app.Notification.CATEGORY_TRANSPORT
+            n.color = com.music.bitchord.widget.MediaWidgetArt.lastDominantColor
+            n.flags = n.flags or android.app.Notification.FLAG_ONLY_ALERT_ONCE
+            if (isPlayingNow) {
+                n.flags = n.flags or android.app.Notification.FLAG_ONGOING_EVENT
+                n.`when` = (System.currentTimeMillis() - p.currentPosition.coerceAtLeast(0L))
+            } else {
+                n.flags = n.flags and
+                    android.app.Notification.FLAG_ONGOING_EVENT.inv() and
+                    android.app.Notification.FLAG_NO_CLEAR.inv()
+            }
+            val extras = n.extras
+            if (extras != null) {
+                extras.putBoolean(android.app.Notification.EXTRA_COLORIZED, true)
+                extras.putBoolean("android.requestPromotedOngoing", true)
+                extras.putBoolean("android.showWhen", isPlayingNow)
+                if (!title.isNullOrBlank()) {
+                    extras.putCharSequence(android.app.Notification.EXTRA_TITLE, title)
+                    val chipText = if (title.length > 18) title.take(17) + "…" else title
+                    extras.putCharSequence("android.shortCriticalText", chipText)
+                }
+                if (!artist.isNullOrBlank()) {
+                    extras.putCharSequence(android.app.Notification.EXTRA_TEXT, artist)
+                }
+                if (extras.getCharSequence(android.app.Notification.EXTRA_SUB_TEXT).isNullOrBlank()) {
+                    extras.putCharSequence(
+                        android.app.Notification.EXTRA_SUB_TEXT,
+                        getString(R.string.app_name),
+                    )
+                }
+            }
+            return mediaNotif
+        }
 
         setMediaNotificationProvider(
             object : androidx.media3.session.MediaNotification.Provider {
@@ -1754,48 +1837,21 @@ class PlaybackService : MediaLibraryService() {
                     actionFactory: androidx.media3.session.MediaNotification.ActionFactory,
                     onNotificationChangedCallback: androidx.media3.session.MediaNotification.Provider.Callback,
                 ): androidx.media3.session.MediaNotification {
+                    // Wrap the async artwork callback too: otherwise Media3's second
+                    // post (after cover art finishes loading) overwrites our extras/flags
+                    // with the bare default notification.
+                    val wrappedCallback = androidx.media3.session.MediaNotification.Provider.Callback { updated ->
+                        onNotificationChangedCallback.onNotificationChanged(
+                            enrichMediaNotification(updated, mediaSession),
+                        )
+                    }
                     val mediaNotif = baseNotificationProvider.createNotification(
                         mediaSession,
                         mediaButtonPreferences,
                         actionFactory,
-                        onNotificationChangedCallback,
+                        wrappedCallback,
                     )
-                    // Mirror standard streaming-player media notification anatomy so OS dynamic
-                    // capsules, live alerts, ongoing bars, and Android 16 promoted updates surface
-                    // BitChord cleanly using documented Android APIs (never spoofing another app).
-                    val n = mediaNotif.notification
-                    val isPlayingNow = mediaSession.player.playWhenReady
-                    n.visibility = android.app.Notification.VISIBILITY_PUBLIC
-                    n.category = android.app.Notification.CATEGORY_TRANSPORT
-                    n.color = com.music.bitchord.widget.MediaWidgetArt.lastDominantColor
-                    n.flags = n.flags or android.app.Notification.FLAG_ONLY_ALERT_ONCE
-                    if (isPlayingNow) {
-                        n.flags = n.flags or
-                            android.app.Notification.FLAG_ONGOING_EVENT or
-                            android.app.Notification.FLAG_NO_CLEAR
-                    } else {
-                        n.flags = n.flags and
-                            android.app.Notification.FLAG_ONGOING_EVENT.inv() and
-                            android.app.Notification.FLAG_NO_CLEAR.inv()
-                    }
-                    val extras = n.extras
-                    if (extras != null) {
-                        extras.putBoolean(android.app.Notification.EXTRA_COLORIZED, true)
-                        extras.putBoolean("android.requestPromotedOngoing", true)
-                        extras.putBoolean("android.showWhen", false)
-                        if (extras.getCharSequence(android.app.Notification.EXTRA_SUB_TEXT).isNullOrBlank()) {
-                            extras.putCharSequence(
-                                android.app.Notification.EXTRA_SUB_TEXT,
-                                getString(R.string.app_name),
-                            )
-                        }
-                        val title = mediaSession.player.currentMediaItem?.mediaMetadata?.title?.toString()
-                        if (!title.isNullOrBlank()) {
-                            val chipText = if (title.length > 18) title.take(17) + "…" else title
-                            extras.putCharSequence("android.shortCriticalText", chipText)
-                        }
-                    }
-                    return mediaNotif
+                    return enrichMediaNotification(mediaNotif, mediaSession)
                 }
 
                 override fun handleCustomCommand(
@@ -2442,12 +2498,12 @@ class PlaybackService : MediaLibraryService() {
             .setId(SESSION_ID)
             .setSessionActivity(sessionActivity())
             .setSessionExtras(transportSlotReservations())
-            // Media3 otherwise republishes the platform playback state every 3 s while playing,
-            // and Android Auto redraws its queue list from the top on each one: a driver who
-            // scrolled to see what's next was thrown back up. Controllers extrapolate position
-            // themselves, and seeks, track changes and pauses still send a fresh one.
-            .setPeriodicPositionUpdateEnabled(false)
+            // Keep Media3's periodic platform PlaybackState updates enabled so real-time
+            // activity surfaces (Origin Island / Live Alerts / dynamic capsules) continuously
+            // receive fresh playback heartbeats while audio is playing.
+            .setPeriodicPositionUpdateEnabled(true)
             .build()
+        activePlaybackService = this
         refreshCustomLayouts()
 
         // Last, so a receiver that outlived the app is adopted by a service
@@ -7657,7 +7713,7 @@ class PlaybackService : MediaLibraryService() {
             // Clearing the queue is a real state: do not leave the launcher
             // and the watch showing the last track's controls forever.
             MediaWidgetSnapshot.save(this, MediaWidgetSnapshot.EMPTY)
-            MediaWidget.refresh(this)
+            MediaWidget.refresh(this, MediaWidgetSnapshot.EMPTY)
             return
         }
         // LikeState only knows ratings this process has seen: a fresh service
@@ -7685,9 +7741,69 @@ class PlaybackService : MediaLibraryService() {
             shuffleEnabled = QueueShuffle.enabled.value,
         )
         MediaWidgetSnapshot.save(this, snapshot)
-        MediaWidget.refresh(this)
+        MediaWidget.refresh(this, snapshot)
         // The watch app follows the widget — same moments, same snapshot.
         WearBridge.publish(this, snapshot, reported, playing)
+    }
+
+    internal fun handleWidgetActionDirect(action: String): Boolean {
+        if (mediaSession == null && player == null) return false
+        val runAction = Runnable {
+            val activePlayer = mediaSession?.player ?: player ?: return@Runnable
+            if (activePlayer.mediaItemCount == 0) {
+                publishWidgetState()
+                return@Runnable
+            }
+            when (action) {
+                com.music.bitchord.widget.MediaWidgetActions.ACTION_TOGGLE -> {
+                    if (activePlayer.playWhenReady) {
+                        activePlayer.pause()
+                    } else {
+                        if (activePlayer.playbackState == Player.STATE_ENDED) {
+                            activePlayer.seekTo(0L)
+                        }
+                        if (activePlayer.playbackState == Player.STATE_IDLE) {
+                            activePlayer.prepare()
+                        }
+                        activePlayer.play()
+                    }
+                    publishWidgetState(playing = activePlayer.playWhenReady)
+                }
+                com.music.bitchord.widget.MediaWidgetActions.ACTION_NEXT -> {
+                    activePlayer.seekToNextMediaItem()
+                    if (activePlayer.playbackState == Player.STATE_IDLE) activePlayer.prepare()
+                    publishWidgetState()
+                }
+                com.music.bitchord.widget.MediaWidgetActions.ACTION_PREVIOUS -> {
+                    activePlayer.seekToPreviousMediaItem()
+                    if (activePlayer.playbackState == Player.STATE_IDLE) activePlayer.prepare()
+                    publishWidgetState()
+                }
+                com.music.bitchord.widget.MediaWidgetActions.ACTION_LIKE -> {
+                    activePlayer.currentMediaItem
+                        ?.takeIf(::canLike)
+                        ?.let { item ->
+                            val song = item.toSong()
+                            if (song.usesDeviceLikes(SignedIn.state(this).value)) {
+                                OfflinePlaylists.toggleLike(song)
+                            } else {
+                                toggleFavoriteFromNotification(item.mediaId)
+                            }
+                        }
+                    publishWidgetState()
+                }
+                com.music.bitchord.widget.MediaWidgetActions.ACTION_SHUFFLE -> {
+                    toggleShuffleFromSession()
+                    publishWidgetState()
+                }
+            }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            runAction.run()
+        } else {
+            Handler(android.os.Looper.getMainLooper()).post(runAction)
+        }
+        return true
     }
 
     private var foreignCachePurgeJob: Job? = null
@@ -9594,6 +9710,7 @@ class PlaybackService : MediaLibraryService() {
         QueueShuffle.isCrossfadeTransitioning = null
         crossfade?.release()
         crossfade = null
+        if (activePlaybackService === this) activePlaybackService = null
         mediaSession?.release()
         mediaSession = null
         if (StableSessionPlayer.running === sessionFacade) StableSessionPlayer.running = null

@@ -19,6 +19,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -81,19 +83,22 @@ abstract class MediaWidget : AppWidgetProvider() {
         const val WIDE_LAYOUT_MIN_DP = 215
 
         /** Redraws every placed widget of any kind, including the 4x1 bar. */
-        fun refresh(context: Context) {
+        fun refresh(context: Context, snapshot: MediaWidgetSnapshot? = null) {
             val app = context.applicationContext
             val seq = renderSeq.incrementAndGet()
-            MediaWidgetPill.refresh(app)
+            MediaWidgetPill.refresh(app, snapshot)
             scope.launch {
-                val manager = runCatching { AppWidgetManager.getInstance(app) }.getOrNull() ?: return@launch
-                for ((provider, fallbackWidthDp) in PROVIDERS) {
-                    if (seq != renderSeq.get()) return@launch
-                    val ids = runCatching {
-                        manager.getAppWidgetIds(ComponentName(app, provider))
-                    }.getOrNull()
-                    if (ids == null || ids.isEmpty()) continue
-                    render(app, ids, fallbackWidthDp, deadline = null, seq = seq)
+                renderMutex.withLock {
+                    if (seq != renderSeq.get()) return@withLock
+                    val manager = runCatching { AppWidgetManager.getInstance(app) }.getOrNull() ?: return@withLock
+                    for ((provider, fallbackWidthDp) in PROVIDERS) {
+                        if (seq != renderSeq.get()) return@withLock
+                        val ids = runCatching {
+                            manager.getAppWidgetIds(ComponentName(app, provider))
+                        }.getOrNull()
+                        if (ids == null || ids.isEmpty()) continue
+                        render(app, ids, fallbackWidthDp, deadline = null, seq = seq, suppliedSnapshot = snapshot)
+                    }
                 }
             }
         }
@@ -104,9 +109,10 @@ abstract class MediaWidget : AppWidgetProvider() {
             fallbackWidthDp: Int,
             deadline: Long?,
             seq: Long = renderSeq.incrementAndGet(),
+            suppliedSnapshot: MediaWidgetSnapshot? = null,
         ) {
             val manager = runCatching { AppWidgetManager.getInstance(context) }.getOrNull() ?: return
-            val snapshot = MediaWidgetSnapshot.load(context)
+            val snapshot = suppliedSnapshot ?: MediaWidgetSnapshot.load(context)
             val artKey = snapshot.artworkUrl?.takeIf { it.isNotBlank() }
             for (id in ids) {
                 if (seq != renderSeq.get()) return
@@ -355,6 +361,7 @@ abstract class MediaWidget : AppWidgetProvider() {
             intArrayOf(R.id.widget_like, R.id.widget_shuffle)
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        private val renderMutex = Mutex()
         private val renderSeq = AtomicLong(0L)
 
         private const val RENDER_TIMEOUT_MS = 8_000L

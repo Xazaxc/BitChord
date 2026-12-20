@@ -83,15 +83,15 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         mkdir -p release-apks
-        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit40-HP-universal.apk
-        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit40-HP-arm64.apk
-        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit40-TV-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit41-HP-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit41-HP-arm64.apk
+        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit41-TV-universal.apk
         for old in $(gh release view v1.11.1-custom --json assets -q '.assets[].name'); do
           case "$old" in
             *.apk) gh release delete-asset v1.11.1-custom "$old" --yes || true ;;
           esac
         done
         gh release edit v1.11.1-custom \
-          --title "BitChord v1.11.1 (Edit #40)" \
-          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Perbaikan widget anti-macet & anti-kepotong (antrean tunggal 1 shared MediaController agar spam klik Pause/Play tidak error, tinggi 4x1 68dp pas di semua grid & font besar, 4x2/2x2 anti-clip), notifikasi media meniru struktur resmi streaming player untuk Origin Island / Live Updates (colorized warna dominan sampul, FLAG_ONGOING_EVENT/FLAG_NO_CLEAR dinamis saat play/pause, EXTRA_SUB_TEXT & android.shortCriticalText, POST_PROMOTED_NOTIFICATIONS), serta optimasi AutoMix lanjutan (keep ONNX models warm 90s idle TTL, prefetch next+1, guard TransitionFilterProcessor.setEcho). Untuk HP Android gunakan **BitChord-v1.11.1-Edit40-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit40-TV-universal.apk**."
+          --title "BitChord v1.11.1 (Edit #41)" \
+          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Perbaikan real-time Origin Island / Live Updates (mengaktifkan kembali periodic MediaSession heartbeat setPeriodicPositionUpdateEnabled(true), membungkus callback artwork async agar extras/flags notifikasi tidak tertimpa, mengisi EXTRA_TITLE/EXTRA_TEXT/EXTRA_SHOW_WHEN & channel VISIBILITY_PUBLIC secara resmi) dan perbaikan total responsivitas serta sinkronisasi widget (fast-path in-process langsung ke PlaybackService tanpa delay MediaController/goAsync, snapshot langsung tanpa race SharedPreferences, render FIFO dengan Mutex). Untuk HP Android gunakan **BitChord-v1.11.1-Edit41-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit41-TV-universal.apk**."
         gh release upload v1.11.1-custom release-apks/*.apk --clobber
