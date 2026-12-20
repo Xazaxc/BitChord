@@ -709,7 +709,11 @@ object YtMusicRepository {
         rank: Boolean = true,
     ): Result<List<Song>> =
         call("radio:$videoId:$preferVideo") {
-            val raw = InnertubeParser.parseWatchQueue(Innertube.next(videoId), preferVideo = preferVideo)
+            val raw = InnertubeParser.parseWatchQueue(
+                Innertube.next(videoId),
+                preferAudio = !preferVideo,
+                preferVideo = preferVideo,
+            )
             if (!rank || raw.size <= 2) return@call raw
             val seed = raw.firstOrNull { it.videoId == videoId } ?: raw.first()
             val rest = raw.filter { it.videoId != seed.videoId }

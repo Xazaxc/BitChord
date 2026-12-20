@@ -20,7 +20,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Fetches the signed-in listener's YouTube / YouTube Music profile and library
@@ -270,6 +273,117 @@ object YouTubeOAuthLibrary {
             }
         }
     }
+
+    class InsufficientScopeException(message: String) : IllegalStateException(message)
+
+    private val subscriptionIds = ConcurrentHashMap<String, String>()
+
+    /**
+     * Checks whether the signed-in Google account subscribes to [channelId] on YouTube
+     * and YouTube Music, caching the subscription resource ID needed for `unsubscribe`.
+     */
+    suspend fun fetchSubscriptionStatus(accessToken: String, channelId: String): Result<Boolean> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url("https://www.googleapis.com/youtube/v3/subscriptions?part=id&mine=true&forChannelId=${Uri.encode(channelId)}")
+                    .header("Authorization", "Bearer $accessToken")
+                    .build()
+                val body = Http.client.newCall(req).execute().use { resp ->
+                    val text = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        if (isInsufficientScope(resp.code, text)) {
+                            throw InsufficientScopeException("Izin YouTube diperlukan untuk menyinkronkan subscribe")
+                        }
+                        error("YouTube Subscription API (${resp.code})")
+                    }
+                    text
+                }
+                val items = json.parseToJsonElement(body).jsonObject["items"]?.jsonArray.orEmpty()
+                val subId = items.firstOrNull()?.jsonObject?.get("id")?.jsonPrimitive?.content
+                if (!subId.isNullOrBlank()) {
+                    subscriptionIds[channelId] = subId
+                    true
+                } else {
+                    subscriptionIds.remove(channelId)
+                    false
+                }
+            }
+        }
+
+    /**
+     * Subscribes the signed-in Google account to [channelId] directly via YouTube Data API v3,
+     * which syncs immediately across YouTube and YouTube Music.
+     */
+    suspend fun subscribe(accessToken: String, channelId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val payload = """{"snippet":{"resourceId":{"kind":"youtube#channel","channelId":"$channelId"}}}"""
+                val req = Request.Builder()
+                    .url("https://www.googleapis.com/youtube/v3/subscriptions?part=snippet")
+                    .header("Authorization", "Bearer $accessToken")
+                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+                val body = Http.client.newCall(req).execute().use { resp ->
+                    val text = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        if (isInsufficientScope(resp.code, text)) {
+                            throw InsufficientScopeException("Izin kelola akun YouTube diperlukan untuk subscribe")
+                        }
+                        // Treat already-subscribed conflict as success and refresh id lazily.
+                        if (resp.code == 400 && text.contains("subscriptionDuplicate", ignoreCase = true)) {
+                            return@runCatching
+                        }
+                        error("Gagal subscribe (${resp.code})")
+                    }
+                    text
+                }
+                val id = runCatching { json.parseToJsonElement(body).jsonObject["id"]?.jsonPrimitive?.content }.getOrNull()
+                if (!id.isNullOrBlank()) subscriptionIds[channelId] = id
+            }
+        }
+
+    /**
+     * Unsubscribes the signed-in Google account from [channelId] directly via YouTube Data API v3.
+     */
+    suspend fun unsubscribe(accessToken: String, channelId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                var subId = subscriptionIds[channelId]
+                if (subId.isNullOrBlank()) {
+                    val found = fetchSubscriptionStatus(accessToken, channelId).getOrThrow()
+                    if (!found) return@runCatching
+                    subId = subscriptionIds[channelId]
+                }
+                if (subId.isNullOrBlank()) return@runCatching
+                val req = Request.Builder()
+                    .url("https://www.googleapis.com/youtube/v3/subscriptions?id=${Uri.encode(subId)}")
+                    .header("Authorization", "Bearer $accessToken")
+                    .delete()
+                    .build()
+                Http.client.newCall(req).execute().use { resp ->
+                    val text = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful && resp.code != 404) {
+                        if (isInsufficientScope(resp.code, text)) {
+                            throw InsufficientScopeException("Izin kelola akun YouTube diperlukan untuk unsubscribe")
+                        }
+                        error("Gagal unsubscribe (${resp.code})")
+                    }
+                }
+                subscriptionIds.remove(channelId)
+            }
+        }
+
+    fun clearCachedSubscriptions() {
+        subscriptionIds.clear()
+    }
+
+    private fun isInsufficientScope(code: Int, body: String): Boolean =
+        code == 403 && (
+            body.contains("insufficientPermissions", ignoreCase = true) ||
+                body.contains("ACCESS_TOKEN_SCOPE_INSUFFICIENT", ignoreCase = true) ||
+                body.contains("insufficient authentication scopes", ignoreCase = true)
+            )
 
     suspend fun fetchSummary(accessToken: String): Result<LibrarySummary> =
         fetchLibraryPage(accessToken).map { page ->

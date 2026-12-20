@@ -630,7 +630,7 @@ fun DetailScreen(
 
             val description = page.description
 
-            if (songs.isNotEmpty() && isArtist) {
+            if (isArtist && (songs.isNotEmpty() || (page.subscription != null && onToggleSubscription != null))) {
                 item(key = "actions") {
                     ActionRow(
                         onPlay = { onPlay(songs) },

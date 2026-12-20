@@ -86,8 +86,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -977,18 +979,151 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * optimistic, rolled back on refusal, and a no-op on a page whose header
      * never offered a subscribe button — a signed-out response among them.
      */
+    private val _oauthConsentEvent = MutableSharedFlow<android.content.IntentSender>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val oauthConsentEvent: SharedFlow<android.content.IntentSender> = _oauthConsentEvent.asSharedFlow()
+
+    private val _userNotice = MutableSharedFlow<String>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val userNotice: SharedFlow<String> = _userNotice.asSharedFlow()
+
+    @Volatile
+    private var pendingSubscriptionAfterConsent: Triple<String, String, Boolean>? = null
+
+    fun onYouTubeOAuthConsentResult(data: android.content.Intent?) {
+        val pending = pendingSubscriptionAfterConsent
+        pendingSubscriptionAfterConsent = null
+        val token = com.music.bitchord.auth.FirebaseGoogleSignInBridge.delegate
+            ?.extractYouTubeTokenFromIntent(getApplication(), data)
+        if (token.isNullOrBlank()) {
+            _userNotice.tryEmit("Izin akun YouTube belum diberikan")
+            return
+        }
+        authStore.youtubeOAuthToken = token
+        if (pending != null) {
+            val (browseId, channelId, targetSubscribed) = pending
+            performOAuthSubscriptionToggle(browseId, channelId, targetSubscribed, previous = !targetSubscribed, allowConsentPrompt = false)
+        }
+    }
+
     fun toggleSubscription(browseId: String) {
         if (!requireSignIn()) return
         val current = _detailStack.value
             .firstOrNull { it.browseId == browseId }?.subscription ?: return
         val target = !current.subscribed
+        val hasCookie = Innertube.cookie?.let { AuthStore.hasApiSid(it) } == true
+        if (hasCookie) {
+            setSubscribedOnPage(browseId, target)
+            viewModelScope.launch {
+                if (YtMusicRepository.setSubscribed(current.channelId, target).isSuccess) {
+                    // The Library tab's Subscriptions shelf is now out of date.
+                    libraryStale = true
+                } else {
+                    setSubscribedOnPage(browseId, current.subscribed)
+                    _userNotice.tryEmit("Gagal memperbarui langganan artis")
+                }
+            }
+            return
+        }
+        performOAuthSubscriptionToggle(
+            browseId = browseId,
+            channelId = current.channelId,
+            target = target,
+            previous = current.subscribed,
+            allowConsentPrompt = true,
+        )
+    }
+
+    private fun performOAuthSubscriptionToggle(
+        browseId: String,
+        channelId: String,
+        target: Boolean,
+        previous: Boolean,
+        allowConsentPrompt: Boolean,
+    ) {
         setSubscribedOnPage(browseId, target)
         viewModelScope.launch {
-            if (YtMusicRepository.setSubscribed(current.channelId, target).isSuccess) {
-                // The Library tab's Subscriptions shelf is now out of date.
-                libraryStale = true
+            val email = authStore.firebaseEmail
+            var token = authStore.youtubeOAuthToken
+            if (token.isNullOrBlank() && !email.isNullOrBlank()) {
+                when (
+                    val outcome = com.music.bitchord.auth.FirebaseGoogleSignInBridge.delegate
+                        ?.authorizeYouTube(getApplication(), email)
+                ) {
+                    is com.music.bitchord.auth.YouTubeOAuthOutcome.Granted -> {
+                        token = outcome.accessToken
+                        authStore.youtubeOAuthToken = token
+                    }
+                    is com.music.bitchord.auth.YouTubeOAuthOutcome.NeedsConsent -> {
+                        setSubscribedOnPage(browseId, previous)
+                        if (allowConsentPrompt) {
+                            pendingSubscriptionAfterConsent = Triple(browseId, channelId, target)
+                            _oauthConsentEvent.tryEmit(outcome.intentSender)
+                        }
+                        return@launch
+                    }
+                    else -> Unit
+                }
+            }
+            if (token.isNullOrBlank()) {
+                setSubscribedOnPage(browseId, previous)
+                _userNotice.tryEmit("Masuk ke akun Google terlebih dahulu untuk subscribe")
+                return@launch
+            }
+            var result = if (target) {
+                com.music.bitchord.auth.YouTubeOAuthLibrary.subscribe(token, channelId)
             } else {
-                setSubscribedOnPage(browseId, current.subscribed)
+                com.music.bitchord.auth.YouTubeOAuthLibrary.unsubscribe(token, channelId)
+            }
+            val err = result.exceptionOrNull()
+            if (err is com.music.bitchord.auth.YouTubeOAuthLibrary.InsufficientScopeException ||
+                err?.message?.contains("401") == true
+            ) {
+                if (!email.isNullOrBlank()) {
+                    when (
+                        val outcome = com.music.bitchord.auth.FirebaseGoogleSignInBridge.delegate
+                            ?.authorizeYouTube(getApplication(), email)
+                    ) {
+                        is com.music.bitchord.auth.YouTubeOAuthOutcome.Granted -> {
+                            if (outcome.accessToken != token) {
+                                authStore.youtubeOAuthToken = outcome.accessToken
+                                result = if (target) {
+                                    com.music.bitchord.auth.YouTubeOAuthLibrary.subscribe(outcome.accessToken, channelId)
+                                } else {
+                                    com.music.bitchord.auth.YouTubeOAuthLibrary.unsubscribe(outcome.accessToken, channelId)
+                                }
+                            }
+                        }
+                        is com.music.bitchord.auth.YouTubeOAuthOutcome.NeedsConsent -> {
+                            setSubscribedOnPage(browseId, previous)
+                            if (allowConsentPrompt) {
+                                pendingSubscriptionAfterConsent = Triple(browseId, channelId, target)
+                                _oauthConsentEvent.tryEmit(outcome.intentSender)
+                            }
+                            return@launch
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+            if (result.isSuccess) {
+                libraryStale = true
+                _userNotice.tryEmit(
+                    if (target) "Subscribed — tersinkron ke YouTube & Music"
+                    else "Unsubscribed dari YouTube & Music",
+                )
+            } else {
+                setSubscribedOnPage(browseId, previous)
+                val finalErr = result.exceptionOrNull()
+                if (finalErr is com.music.bitchord.auth.YouTubeOAuthLibrary.InsufficientScopeException) {
+                    _userNotice.tryEmit("Aktifkan izin kelola YouTube untuk menyinkronkan subscribe")
+                } else {
+                    _userNotice.tryEmit(finalErr?.message ?: "Gagal memperbarui langganan artis")
+                }
             }
         }
     }
@@ -3425,6 +3560,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             subscriberCountText = page.subscriberCountText
                             monthlyListenerCount = page.monthlyListenerCount
                             subscription = page.subscription
+                                ?: if (browseId.startsWith("UC") && _signedIn.value) {
+                                    val email = authStore.firebaseEmail
+                                    var token = authStore.youtubeOAuthToken
+                                    if (token.isNullOrBlank() && !email.isNullOrBlank()) {
+                                        token = (com.music.bitchord.auth.FirebaseGoogleSignInBridge.delegate
+                                            ?.authorizeYouTube(getApplication(), email) as? com.music.bitchord.auth.YouTubeOAuthOutcome.Granted)
+                                            ?.accessToken?.also { authStore.youtubeOAuthToken = it }
+                                    }
+                                    val subRes = if (!token.isNullOrBlank()) {
+                                        com.music.bitchord.auth.YouTubeOAuthLibrary.fetchSubscriptionStatus(token, browseId)
+                                    } else null
+                                    // Keep the Subscribe button interactive even when scope re-consent is needed:
+                                    // tapping it launches the Google consent prompt in-place.
+                                    com.music.bitchord.data.model.SubscriptionState(
+                                        channelId = browseId,
+                                        subscribed = subRes?.getOrNull() == true,
+                                    )
+                                } else {
+                                    null
+                                }
                             if (page.songs.isEmpty()) {
                                 UiState.Error(text(R.string.no_tracks_here))
                             } else {
@@ -4297,12 +4452,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         Innertube.cookie = updated.cookie.ifBlank { null }
         Innertube.selectChannel(profile.pageId, profile.dataSyncId, profile.authUser)
         if (accountId.startsWith("firebase:") || updated.cookie.isBlank()) {
+            val prevEmail = authStore.firebaseEmail
+            val nextEmail = source.email.ifBlank { profile.handle }
             authStore.setFirebaseGoogleAccount(
                 uid = accountId.removePrefix("firebase:"),
-                email = source.email.ifBlank { profile.handle },
+                email = nextEmail,
                 displayName = profile.name,
             )
-            authStore.youtubeOAuthToken = null
+            if (!prevEmail.equals(nextEmail, ignoreCase = true)) {
+                authStore.youtubeOAuthToken = null
+                com.music.bitchord.auth.YouTubeOAuthLibrary.clearCachedSubscriptions()
+            }
         }
         _account.value = Account(
             name = profile.name,

@@ -58,6 +58,7 @@ import kotlin.coroutines.resumeWithException
 object DriveAuth {
 
     const val SCOPE_APPDATA = "https://www.googleapis.com/auth/drive.appdata"
+    const val SCOPE_YOUTUBE = "https://www.googleapis.com/auth/youtube"
     const val SCOPE_YOUTUBE_READONLY = "https://www.googleapis.com/auth/youtube.readonly"
     private const val ACCOUNT_TYPE = "com.google"
     private const val TAG = "Auth"
@@ -241,12 +242,13 @@ object DriveAuth {
     }
 
     /**
-     * Native Google Play Services OAuth for `youtube.readonly` + `drive.appdata`
-     * without opening any WebView or external browser.
+     * Native Google Play Services OAuth for `youtube` (read + subscribe/unsubscribe sync
+     * across YouTube and YouTube Music) + `drive.appdata` without opening any WebView
+     * or external browser.
      */
     suspend fun authorizeYouTube(context: Context, account: String?): Outcome {
         val request = AuthorizationRequest.builder()
-            .setRequestedScopes(listOf(Scope(SCOPE_YOUTUBE_READONLY), Scope(SCOPE_APPDATA)))
+            .setRequestedScopes(listOf(Scope(SCOPE_YOUTUBE), Scope(SCOPE_APPDATA)))
             .apply { if (account != null) setAccount(Account(account, ACCOUNT_TYPE)) }
             .build()
         val result = Identity.getAuthorizationClient(context).authorize(request).await()

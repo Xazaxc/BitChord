@@ -2370,6 +2370,25 @@ private fun BitChordApp(
             Toast.makeText(context, context.getString(R.string.storage_required_read), Toast.LENGTH_SHORT).show()
         }
     }
+    val youtubeOAuthConsentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        viewModel.onYouTubeOAuthConsentResult(result.data)
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.oauthConsentEvent.collect { intentSender ->
+            runCatching {
+                youtubeOAuthConsentLauncher.launch(
+                    androidx.activity.result.IntentSenderRequest.Builder(intentSender).build(),
+                )
+            }
+        }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.userNotice.collect { message ->
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    }
     val mediaPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_AUDIO
     } else {

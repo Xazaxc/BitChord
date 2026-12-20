@@ -147,4 +147,29 @@ class SmartRecommenderTest {
         val ordered = SmartRecommender.orderPlaylistByBpmAndFlow(current, listOf(p1, p2)) { analyses[it] }
         assertEquals(listOf("p2", "p1"), ordered.map { it.videoId })
     }
+
+    @Test
+    fun `keeps Javanese seed song coherent instead of jumping to English pop`() {
+        val seed = song("j0", "Kalih Welasku", "Denny Caknan")
+        val candidates = listOf(
+            song("en1", "Midnight Love Tonight", "English Pop Star"),
+            song("en2", "Never Stay Away", "Global Artist"),
+            song("jv1", "Nemu (Official Music Video)", "Gilga Sahid", isVideo = true),
+            song("jv2", "Rungkad", "Happy Asmara", isVideo = true),
+            song("jv3", "Cundamani", "Denny Caknan", isVideo = true),
+        )
+        // Even with strong English affinity in the user's account, Javanese seed should stay Javanese!
+        val signals = SmartRecommender.TasteSignals(
+            affinityArtists = mapOf("english pop star" to 2.5, "global artist" to 2.0),
+            likedVideoIds = setOf("en1"),
+        )
+        val picked = SmartRecommender.rankAndSelect(
+            seedSong = seed,
+            existing = listOf(seed),
+            candidates = candidates,
+            limit = 3,
+            signals = signals,
+        )
+        assertTrue(picked.all { it.videoId.startsWith("jv") }, "Expected Javanese tracks, got ${picked.map { it.videoId }}")
+    }
 }

@@ -42,6 +42,8 @@ object QueueShuffle {
         _enabled.value = enabled
     }
 
+    private val stateLock = Any()
+
     /** Entry IDs in their pre-shuffle order. Empty while shuffle is off. */
     @Volatile private var original: List<String> = emptyList()
 
@@ -198,23 +200,36 @@ object QueueShuffle {
      * arrived in is remembered, so turning shuffle off restores it.
      */
     fun startingOrder(songs: List<Song>, startIndex: Int): List<Song> {
-        original = songs.map { "${it.queueEntryId ?: it.videoId}_${it.queueTier.name}" }
-        val contextSongs = songs.filter { it.queueTier == QueueTier.CONTEXT }
-        if (contextSongs.isNotEmpty()) {
-            setCanonicalContext(contextSongs.mapIndexed { idx, s ->
-                val entryId = s.queueEntryId ?: UUID.randomUUID().toString()
-                withQueueMetadata(s.toMediaItem(), newEntryId = entryId, newCanonicalIndex = idx)
-            })
+        synchronized(stateLock) {
+            original = songs.map { "${it.queueEntryId ?: it.videoId}_${it.queueTier.name}" }
+            val contextSongs = songs.filter { it.queueTier == QueueTier.CONTEXT }
+            if (contextSongs.isNotEmpty()) {
+                setCanonicalContext(contextSongs.mapIndexed { idx, s ->
+                    val entryId = s.queueEntryId ?: UUID.randomUUID().toString()
+                    withQueueMetadata(s.toMediaItem(), newEntryId = entryId, newCanonicalIndex = idx)
+                })
+            }
         }
         val rest = songs.filterIndexed { i, _ -> i != startIndex }
         val userQueue = rest.filter { it.queueTier == QueueTier.USER_QUEUE }
         val context = rest.filter { it.queueTier == QueueTier.CONTEXT }
         val shuffledContext = if (context.size > 1) {
-            val s = context.shuffled()
-            if (s == context) s.drop(1) + s.first() else s
+            val spread = SmartRecommender.spreadByArtist(context.shuffled()) { it.artist }
+            avoidIdentityShuffleSongs(context, spread)
         } else context
-        val autoplay = rest.filter { it.queueTier == QueueTier.AUTOPLAY }.shuffled()
+        val autoplay = rest.filter { it.queueTier == QueueTier.AUTOPLAY }.let { list ->
+            if (list.size > 1) SmartRecommender.spreadByArtist(list.shuffled()) { it.artist } else list
+        }
         return listOf(songs[startIndex]) + userQueue + shuffledContext + autoplay
+    }
+
+    private fun avoidIdentityShuffleSongs(orig: List<Song>, cand: List<Song>): List<Song> {
+        if (orig.size <= 1 || cand != orig) return cand
+        repeat(4) {
+            val retry = SmartRecommender.spreadByArtist(orig.shuffled()) { it.artist }
+            if (retry != orig) return retry
+        }
+        return cand.drop(1) + cand.first()
     }
 
     /**
@@ -230,15 +245,16 @@ object QueueShuffle {
      *   and shuffle applies from cur + 2 onward.
      */
     private fun shuffle(player: Player) {
-        val c = ctx
-        if (c != null && !isCanonicalContextValid(player, c)) {
-            clearCanonicalContext()
+        synchronized(stateLock) {
+            val c = ctx
+            if (c != null && !isCanonicalContextValid(player, c)) {
+                clearCanonicalContext()
+            }
         }
         val items = player.queueItems()
         val currentIndex = player.currentMediaItemIndex
         val imminent = isNextItemImminent(player)
         val from = if (imminent) currentIndex + 2 else currentIndex + 1
-        original = items.map { it.key() }
 
         if (currentIndex !in items.indices || from >= items.size) {
             _enabled.value = true
@@ -246,11 +262,14 @@ object QueueShuffle {
             return
         }
 
-        // If canonicalContext is empty, discover it from the player's context tracks
-        if (ctx == null) {
-            val contextItems = items.filter { it.queueTier == QueueTier.CONTEXT }
-            if (contextItems.isNotEmpty()) {
-                setCanonicalContext(contextItems)
+        synchronized(stateLock) {
+            original = items.map { it.key() }
+            // Only discover canonical context when shuffle is not already holding a rearranged queue.
+            if (ctx == null && !_enabled.value) {
+                val contextItems = items.filter { it.queueTier == QueueTier.CONTEXT }
+                if (contextItems.isNotEmpty()) {
+                    setCanonicalContext(contextItems)
+                }
             }
         }
 
@@ -260,12 +279,22 @@ object QueueShuffle {
         val autoplayIndices = upcoming.indices.filter { upcoming[it].queueTier == QueueTier.AUTOPLAY }
 
         val shuffledContext = if (contextIndices.size > 1) {
-            avoidIdentityShuffle(contextIndices, contextIndices.shuffled())
+            val spread = SmartRecommender.spreadByArtist(contextIndices.shuffled()) {
+                upcoming[it].mediaMetadata.artist?.toString().orEmpty()
+            }
+            avoidIdentityShuffle(contextIndices, spread)
         } else {
             contextIndices
         }
+        val shuffledAutoplay = if (autoplayIndices.size > 1) {
+            SmartRecommender.spreadByArtist(autoplayIndices.shuffled()) {
+                upcoming[it].mediaMetadata.artist?.toString().orEmpty()
+            }
+        } else {
+            autoplayIndices
+        }
 
-        val order = userQueueIndices + shuffledContext + autoplayIndices
+        val order = userQueueIndices + shuffledContext + shuffledAutoplay
         val ok = reorder(player, from, order.toIntArray())
         if (ok) {
             _enabled.value = true
@@ -290,6 +319,10 @@ object QueueShuffle {
 
     internal fun avoidIdentityShuffle(original: List<Int>, shuffled: List<Int>): List<Int> {
         if (original.size <= 1 || shuffled != original) return shuffled
+        repeat(4) {
+            val retry = original.shuffled()
+            if (retry != original) return retry
+        }
         return shuffled.drop(1) + shuffled.first()
     }
 

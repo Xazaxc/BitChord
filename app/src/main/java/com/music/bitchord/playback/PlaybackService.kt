@@ -4018,7 +4018,8 @@ class PlaybackService : MediaLibraryService() {
                 boundedEditState,
                 desiredShuffle = target,
             )
-            if (crossfade?.isTransitioning() != true) applyDeferredBoundedQueueEdit()
+            val imminent = player?.let(QueueShuffle::isNextItemImminent) == true
+            if (crossfade?.isTransitioning() != true && !imminent) applyDeferredBoundedQueueEdit()
             return
         }
         // A party's queue is the server's, not the album last played here.
@@ -4516,6 +4517,7 @@ class PlaybackService : MediaLibraryService() {
                     seedSong = seedSong,
                     limit = remaining,
                     analysisFor = { id -> trackAnalyzer.analysisFor(id) },
+                    useSecondarySeeds = true,
                 )
                 val resolved = result.getOrElse {
                     TrackLog.w(
@@ -4630,8 +4632,14 @@ class PlaybackService : MediaLibraryService() {
                 val party = ListenTogether.state.value
                 val waiting = partyUpcomingAfter(party.queue, party.playback, currentId)
                 val waitingIds = waiting.mapTo(HashSet()) { it.videoId }
+                val waitingRecordings = waiting.mapTo(HashSet()) {
+                    QueueBuilder.normalisedTitle(it.title) + "|" + QueueBuilder.artistSet(it.artist).sorted().joinToString(",")
+                }
                 val room = MAX_QUEUED_AUTOPLAY - waiting.count { it.fromAutoplay }
-                val fresh = suggestions.filterNot { it.videoId in waitingIds }.take(room.coerceAtLeast(0))
+                val fresh = suggestions.filterNot { cand ->
+                    cand.videoId in waitingIds ||
+                        (QueueBuilder.normalisedTitle(cand.title) + "|" + QueueBuilder.artistSet(cand.artist).sorted().joinToString(",")) in waitingRecordings
+                }.take(room.coerceAtLeast(0))
                 if (fresh.isEmpty()) return@withContext true
                 ListenTogether.queueAdd(fresh.map { it.toPartyTrack(0L) })
                 val added = fresh.first().videoId

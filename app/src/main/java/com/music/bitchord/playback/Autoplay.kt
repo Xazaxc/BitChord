@@ -104,6 +104,7 @@ suspend fun loadAutoplayTracks(
     seedSong: Song,
     limit: Int = MAX_QUEUED_AUTOPLAY,
     analysisFor: (String) -> TrackAnalysis? = { null },
+    useSecondarySeeds: Boolean = false,
 ): Result<List<Song>> = coroutineScope {
     val seed = youtubeSeedFor(seedSong) ?: return@coroutineScope Result.success(emptyList())
     // A music video plays on with music videos, as YouTube Music does — unless
@@ -111,19 +112,31 @@ suspend fun loadAutoplayTracks(
     val videos = seedSong.isVideo && seed == seedSong.videoId && !MusicOnlyPlayback.isActive()
 
     val primaryDeferred = async { YtMusicRepository.radio(seed, preferVideo = videos, rank = false) }
-    val secondarySeeds = SmartRecommender.secondarySeeds(seedSong.videoId, maxCount = 2)
+    val secondarySeeds = if (useSecondarySeeds) {
+        SmartRecommender.secondarySeeds(seedSong.videoId, maxCount = 1, seedSong = seedSong)
+    } else {
+        emptyList()
+    }
     val secondaryDeferreds = secondarySeeds.map { sec ->
         async {
             runCatching {
                 val secId = youtubeSeedFor(sec) ?: return@runCatching emptyList()
-                YtMusicRepository.radio(secId, preferVideo = videos, rank = false).getOrDefault(emptyList())
+                // Drop index 0 (the secondary seed song itself) so unrelated history isn't injected verbatim.
+                YtMusicRepository.radio(secId, preferVideo = videos, rank = false)
+                    .getOrDefault(emptyList())
+                    .drop(1)
             }.getOrDefault(emptyList())
         }
     }
 
     val primaryRelated = primaryDeferred.await().getOrElse { return@coroutineScope Result.failure(it) }
-    val secondaryRelated = secondaryDeferreds.flatMap { it.await() }.take(maxOf(4, limit / 2))
-    // True 3:1 interleaving of primary and secondary seeds before a single rankAndSelect pass.
+        .filterNot { it.videoId == seed }
+    val primaryIds = primaryRelated.mapTo(HashSet()) { it.videoId }
+    val secondaryRelated = secondaryDeferreds.flatMap { it.await() }
+        .filterNot { it.videoId in primaryIds || it.videoId == seed }
+        .take(maxOf(2, limit / 4))
+
+    // Conservative 5:1 interleaving keeping YouTube's primary neighborhood dominant.
     val blended = if (secondaryRelated.isEmpty()) {
         primaryRelated
     } else {
@@ -131,7 +144,7 @@ suspend fun loadAutoplayTracks(
             var p = 0
             var s = 0
             while (p < primaryRelated.size || s < secondaryRelated.size) {
-                repeat(3) { if (p < primaryRelated.size) add(primaryRelated[p++]) }
+                repeat(5) { if (p < primaryRelated.size) add(primaryRelated[p++]) }
                 if (s < secondaryRelated.size) add(secondaryRelated[s++])
             }
         }
@@ -144,13 +157,15 @@ suspend fun loadAutoplayTracks(
         limit = limit,
         preferVideos = videos,
         analysisFor = analysisFor,
+        primaryCandidateIds = if (secondaryRelated.isNotEmpty()) primaryIds else null,
     )
     if (extra.isEmpty()) return@coroutineScope Result.success(emptyList())
 
-    // Combine AutoMix with Spotify-style queue flow: when AutoMix is active,
-    // sequence upcoming tracks by BPM, harmonic key, and energy continuity.
-    val sequenced = if (extra.size > 1 && com.music.bitchord.data.settings.AppSettings.smartFadeEnabled.value) {
-        SmartRecommender.orderPlaylistByBpmAndFlow(seedSong, extra, analysisFor)
+    // Combine AutoMix with Spotify-style queue flow: keep #1 best-matching neighbor
+    // anchored when analysis coverage is partial, then smooth the remaining sequence.
+    val sequenced = if (extra.size > 2 && com.music.bitchord.data.settings.AppSettings.smartFadeEnabled.value) {
+        val anchor = extra.first()
+        listOf(anchor) + SmartRecommender.orderPlaylistByBpmAndFlow(anchor, extra.drop(1), analysisFor)
     } else {
         extra
     }

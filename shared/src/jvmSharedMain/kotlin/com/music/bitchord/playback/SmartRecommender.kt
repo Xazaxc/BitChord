@@ -10,6 +10,7 @@ import com.music.bitchord.playback.smart.alignTempoOctave
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
@@ -52,13 +53,30 @@ object SmartRecommender {
         else -> TimeMood.LATE_NIGHT
     }
 
+    enum class LanguageScene {
+        JAVANESE,
+        INDONESIAN,
+        KOREAN,
+        JAPANESE,
+        CHINESE,
+        THAI,
+        ARABIC,
+        HINDI,
+        CYRILLIC,
+        ENGLISH,
+        UNKNOWN,
+    }
+
     fun buildDynamicPlaylists(
         recentPlays: List<Song>,
         unfinishedPodcasts: List<PodcastStateStore.ResumeEntry>,
     ): List<DynamicPlaylist> {
+        val (blocked, skipped) = synchronized(sessionSignalsLock) {
+            blockedArtists.toSet() to skippedIds.toSet()
+        }
         val playlists = mutableListOf<DynamicPlaylist>()
         val topMusic = recentPlays
-            .filterNot { it.isPodcast || isArtistBlocked(it.artist) || it.videoId in skippedIds }
+            .filterNot { it.isPodcast || isArtistBlockedIn(it.artist, blocked) || it.videoId in skipped }
             .groupingBy { it.videoId }
             .eachCount()
             .entries
@@ -111,6 +129,8 @@ object SmartRecommender {
         val skippedVideoIds: Set<String> = emptySet(),
         /** Session collaborative artist co-occurrence snapshot for deterministic ranking. */
         val coOccurrence: Map<String, Map<String, Double>> = emptyMap(),
+        /** Artists permanently hidden by the user (snapshotted for race-free ranking). */
+        val blockedArtists: Set<String> = emptySet(),
     )
 
     private val sessionSignalsLock = Any()
@@ -133,18 +153,18 @@ object SmartRecommender {
             blockedArtists += key
             artistAffinity.remove(key)
         }
-        _signalVersion.value++
+        _signalVersion.update { it + 1 }
     }
 
     fun unblockArtist(artist: String) = synchronized(sessionSignalsLock) {
         for (key in QueueBuilder.artistSet(artist)) {
             blockedArtists -= key
         }
-        _signalVersion.value++
+        _signalVersion.update { it + 1 }
     }
 
     fun bumpSignal() {
-        _signalVersion.value++
+        _signalVersion.update { it + 1 }
     }
 
     fun recentPlayedSongs(): List<Song> = synchronized(sessionSignalsLock) {
@@ -154,40 +174,73 @@ object SmartRecommender {
     fun recordLikeId(videoId: String) = synchronized(sessionSignalsLock) {
         likedIds += videoId
         skippedIds -= videoId
-        _signalVersion.value++
+        _signalVersion.update { it + 1 }
     }
 
     fun recordSkipId(videoId: String) = synchronized(sessionSignalsLock) {
         skippedIds += videoId
         likedIds -= videoId
-        _signalVersion.value++
+        _signalVersion.update { it + 1 }
     }
 
-    /** Seeds BitChord's taste graph immediately from the signed-in account's liked songs/playlists. */
+    /**
+     * Seeds long-term account likes gently WITHOUT polluting [recentSeeds] or forging
+     * cross-language co-occurrence edges, so account taste nudges Home/Radio without
+     * hijacking the active song's language or scene.
+     */
     fun seedAccountTaste(songs: List<Song>) = synchronized(sessionSignalsLock) {
         if (songs.isEmpty()) return@synchronized
         var changed = false
         for (song in songs.take(40)) {
-            if (isArtistBlocked(song.artist)) continue
+            if (isArtistBlockedIn(song.artist, blockedArtists)) continue
             if (likedIds.add(song.videoId)) changed = true
             for (artist in QueueBuilder.artistSet(song.artist)) {
                 val prev = artistAffinity[artist] ?: 0.0
-                val next = min(5.0, prev + 0.85)
+                // Gentle account prior capped at 2.5 so currently playing scene always leads.
+                val next = min(2.5, prev + 0.55)
                 if (next != prev) {
                     artistAffinity[artist] = next
                     changed = true
                 }
             }
-            if (recentSeeds.size < MAX_RECENT_SEEDS && recentSeeds.none { it.videoId == song.videoId }) {
-                recentSeeds.addLast(song)
-                changed = true
-            }
         }
-        if (changed) _signalVersion.value++
+        if (changed) _signalVersion.update { it + 1 }
     }
 
     fun isArtistBlocked(artist: String): Boolean = synchronized(sessionSignalsLock) {
-        QueueBuilder.artistSet(artist).any { it in blockedArtists }
+        isArtistBlockedIn(artist, blockedArtists)
+    }
+
+    private fun isArtistBlockedIn(artist: String, blocked: Set<String>): Boolean {
+        if (blocked.isEmpty()) return false
+        return QueueBuilder.artistSet(artist).any { it in blocked }
+    }
+
+    /**
+     * Generic artist-spread pass that avoids clustering the same artist back-to-back
+     * whenever an alternative track is still waiting.
+     */
+    fun <T> spreadByArtist(items: List<T>, artistOf: (T) -> String): List<T> {
+        if (items.size <= 2) return items
+        val remaining = items.toMutableList()
+        val spread = ArrayList<T>(remaining.size)
+        var lastArtists = emptySet<String>()
+        var prevArtists = emptySet<String>()
+        while (remaining.isNotEmpty()) {
+            val pickIdx = remaining.indexOfFirst { cand ->
+                val a = QueueBuilder.artistSet(artistOf(cand))
+                a.none { it in lastArtists } && a.none { it in prevArtists }
+            }.takeIf { it >= 0 }
+                ?: remaining.indexOfFirst { cand ->
+                    QueueBuilder.artistSet(artistOf(cand)).none { it in lastArtists }
+                }.takeIf { it >= 0 }
+                ?: 0
+            val chosen = remaining.removeAt(pickIdx)
+            spread += chosen
+            prevArtists = lastArtists
+            lastArtists = QueueBuilder.artistSet(artistOf(chosen))
+        }
+        return spread
     }
 
     /**
@@ -201,26 +254,19 @@ object SmartRecommender {
         interval: Int = 3,
     ): List<Song> {
         if (playlistSongs.isEmpty()) return playlistSongs
-        // Spread same-artist songs evenly instead of letting two tracks by one artist cluster.
-        val remaining = playlistSongs.shuffled().toMutableList()
-        val spread = ArrayList<Song>(remaining.size)
-        var lastArtists = emptySet<String>()
-        while (remaining.isNotEmpty()) {
-            val pickIdx = remaining.indexOfFirst { cand ->
-                QueueBuilder.artistSet(cand.artist).none { it in lastArtists }
-            }.let { if (it >= 0) it else 0 }
-            val chosen = remaining.removeAt(pickIdx)
-            spread += chosen
-            lastArtists = QueueBuilder.artistSet(chosen.artist)
-        }
+        val safeInterval = interval.coerceAtLeast(1)
+        val spread = spreadByArtist(playlistSongs.shuffled()) { it.artist }
         if (discoveryPool.isEmpty()) return spread
         val seen = spread.mapTo(HashSet()) { it.videoId }
-        val fresh = discoveryPool.filter { it.videoId !in seen && !isArtistBlocked(it.artist) }.toMutableList()
+        val blocked = synchronized(sessionSignalsLock) { blockedArtists.toSet() }
+        val fresh = discoveryPool.filter { it.videoId !in seen && !isArtistBlockedIn(it.artist, blocked) }
+            .shuffled()
+            .toMutableList()
         if (fresh.isEmpty()) return spread
         val out = ArrayList<Song>(spread.size + fresh.size)
         spread.forEachIndexed { idx, song ->
             out += song
-            if ((idx + 1) % interval == 0 && fresh.isNotEmpty()) {
+            if ((idx + 1) % safeInterval == 0 && fresh.isNotEmpty()) {
                 val prevA = QueueBuilder.artistSet(song.artist)
                 val freshIdx = fresh.indexOfFirst { QueueBuilder.artistSet(it.artist).none { a -> a in prevA } }
                     .let { if (it >= 0) it else 0 }
@@ -231,16 +277,24 @@ object SmartRecommender {
     }
 
     /**
-     * Builds up to 4 automatic Daily Mix playlists grouped by vibe/artist cluster (#31).
+     * Builds up to 4 automatic Daily Mix playlists grouped by language scene and artist cluster (#31).
      */
     fun buildDailyMixes(recentPlays: List<Song>): List<DynamicPlaylist> {
-        val music = recentPlays.filterNot { it.isPodcast || isArtistBlocked(it.artist) || it.videoId in skippedIds }.distinctBy { it.videoId }
+        val (blocked, skipped) = synchronized(sessionSignalsLock) {
+            blockedArtists.toSet() to skippedIds.toSet()
+        }
+        val music = recentPlays.filterNot {
+            it.isPodcast || isArtistBlockedIn(it.artist, blocked) || it.videoId in skipped
+        }.distinctBy { it.videoId }
         if (music.size < 4) return emptyList()
-        val byPrimaryArtist = music.groupBy { QueueBuilder.artistSet(it.artist).firstOrNull() ?: "mix" }
-            .values
-            .sortedByDescending { it.size }
+        // Cluster by language scene first so Javanese/Indonesian/Korean/English stay coherent inside each mix.
+        val bySceneAndArtist = music
+            .groupBy { detectLanguageScene(it.title, it.artist) to (QueueBuilder.artistSet(it.artist).firstOrNull() ?: "mix") }
+            .entries
+            .sortedWith(compareBy({ it.key.first.ordinal }, { -it.value.size }))
+            .map { it.value }
         val buckets = Array(4) { mutableListOf<Song>() }
-        byPrimaryArtist.forEachIndexed { i, group ->
+        bySceneAndArtist.forEachIndexed { i, group ->
             buckets[i % 4].addAll(group)
         }
         return buckets.mapIndexedNotNull { idx, list ->
@@ -254,6 +308,8 @@ object SmartRecommender {
     }
 
     private const val MAX_RECENT_SEEDS = 8
+    private const val MAX_COOCCURRENCE_ARTISTS = 120
+    private const val MAX_COOCCURRENCE_NEIGHBORS = 20
 
     /** Records that the listener completed or liked [song], strengthening its taste signal & co-occurrence graph. */
     fun recordPositivePlay(song: Song, weight: Double = 1.0) = synchronized(sessionSignalsLock) {
@@ -263,36 +319,51 @@ object SmartRecommender {
         for (artist in newArtists) {
             artistAffinity[artist] = min(5.0, (artistAffinity[artist] ?: 0.0) + weight)
         }
-        // Strengthen session collaborative transitions with recently played artists
+        val songScene = detectLanguageScene(song.title, song.artist)
+        // Strengthen session collaborative transitions only with compatible-scene recent plays.
         for (prev in recentSeeds) {
+            val prevScene = detectLanguageScene(prev.title, prev.artist)
+            if (!scenesCompatible(songScene, prevScene)) continue
             val prevArtists = QueueBuilder.artistSet(prev.artist)
             for (a in prevArtists) {
                 for (b in newArtists) {
                     if (a != b) {
-                        val mapA = artistCoOccurrence.getOrPut(a) { mutableMapOf() }
-                        mapA[b] = min(3.0, (mapA[b] ?: 0.0) + 0.35 * weight)
-                        val mapB = artistCoOccurrence.getOrPut(b) { mutableMapOf() }
-                        mapB[a] = min(3.0, (mapB[a] ?: 0.0) + 0.35 * weight)
+                        recordEdge(a, b, 0.35 * weight)
+                        recordEdge(b, a, 0.35 * weight)
                     }
                 }
             }
         }
-        if (recentSeeds.none { it.videoId == song.videoId }) {
-            if (recentSeeds.size >= MAX_RECENT_SEEDS) recentSeeds.removeFirst()
-            recentSeeds.addLast(song)
+        // True recency order: move re-played song to the back.
+        recentSeeds.removeAll { it.videoId == song.videoId }
+        if (recentSeeds.size >= MAX_RECENT_SEEDS) recentSeeds.removeFirst()
+        recentSeeds.addLast(song)
+        _signalVersion.update { it + 1 }
+    }
+
+    private fun recordEdge(from: String, to: String, delta: Double) {
+        if (artistCoOccurrence.size >= MAX_COOCCURRENCE_ARTISTS && from !in artistCoOccurrence) {
+            val evictKey = artistCoOccurrence.keys.firstOrNull() ?: return
+            artistCoOccurrence.remove(evictKey)
         }
-        _signalVersion.value++
+        val map = artistCoOccurrence.getOrPut(from) { mutableMapOf() }
+        if (map.size >= MAX_COOCCURRENCE_NEIGHBORS && to !in map) {
+            val weakest = map.minByOrNull { it.value }?.key ?: return
+            map.remove(weakest)
+        }
+        map[to] = min(3.0, (map[to] ?: 0.0) + delta)
     }
 
     /** Records an early skip on [song], reducing similar recommendations this session. */
     fun recordEarlySkip(song: Song) = synchronized(sessionSignalsLock) {
         skippedIds += song.videoId
+        likedIds -= song.videoId
         completedIds -= song.videoId
         for (artist in QueueBuilder.artistSet(song.artist)) {
             artistSkips[artist] = min(5, (artistSkips[artist] ?: 0) + 1)
             artistAffinity[artist] = max(0.0, (artistAffinity[artist] ?: 0.0) - 0.75)
         }
-        _signalVersion.value++
+        _signalVersion.update { it + 1 }
     }
 
     fun snapshotSignals(): TasteSignals = synchronized(sessionSignalsLock) {
@@ -302,12 +373,27 @@ object SmartRecommender {
             likedVideoIds = likedIds.toSet(),
             skippedVideoIds = skippedIds.toSet(),
             coOccurrence = artistCoOccurrence.mapValues { (_, neighbors) -> neighbors.toMap() },
+            blockedArtists = blockedArtists.toSet(),
         )
     }
 
-    fun secondarySeeds(excludingVideoId: String, maxCount: Int = 2): List<Song> = synchronized(sessionSignalsLock) {
+    /**
+     * Returns recent *session-played* tracks compatible with [seedSong]'s language scene,
+     * so secondary seeds enrich variety without causing abrupt cross-language jumps.
+     */
+    fun secondarySeeds(
+        excludingVideoId: String,
+        maxCount: Int = 1,
+        seedSong: Song? = null,
+    ): List<Song> = synchronized(sessionSignalsLock) {
+        val targetScene = seedSong?.let { detectLanguageScene(it.title, it.artist) } ?: LanguageScene.UNKNOWN
         recentSeeds.asReversed()
-            .filter { it.videoId != excludingVideoId && it.videoId !in skippedIds }
+            .filter { cand ->
+                cand.videoId != excludingVideoId &&
+                    cand.videoId !in skippedIds &&
+                    (targetScene == LanguageScene.UNKNOWN ||
+                        scenesCompatible(targetScene, detectLanguageScene(cand.title, cand.artist)))
+            }
             .take(maxCount)
     }
 
@@ -319,6 +405,7 @@ object SmartRecommender {
         skippedIds.clear()
         recentSeeds.clear()
         artistCoOccurrence.clear()
+        _signalVersion.update { it + 1 }
     }
 
     /**
@@ -333,36 +420,42 @@ object SmartRecommender {
         preferVideos: Boolean = false,
         signals: TasteSignals = snapshotSignals(),
         analysisFor: (String) -> TrackAnalysis? = { null },
+        primaryCandidateIds: Set<String>? = null,
     ): List<Song> {
         if (limit <= 0 || candidates.isEmpty()) return emptyList()
 
         val taken = existing.toMutableList()
         val seedArtists = QueueBuilder.artistSet(seedSong.artist)
+        val seedScene = detectLanguageScene(seedSong.title, seedSong.artist)
         val seedAnalysis = analysisFor(seedSong.videoId)?.takeIf { it.isUsable }
         val seedIsVariant = VARIANT_NOISE.containsMatchIn(seedSong.title)
+        val seedIsPodcast = seedSong.isPodcast || PODCAST_TEXT.containsMatchIn(seedSong.title)
 
-        val seedIsPodcast = PODCAST_TEXT.containsMatchIn(seedSong.title) || PODCAST_TEXT.containsMatchIn(seedSong.artist)
-        // Filter out already queued/skipped recordings and unwanted variants.
+        // Filter out already queued/skipped/blocked recordings and unwanted variants.
         val eligible = candidates
             .asSequence()
             .filter { candidate ->
                 candidate.videoId !in signals.skippedVideoIds &&
-                    !isArtistBlocked(candidate.artist) &&
+                    !isArtistBlockedIn(candidate.artist, signals.blockedArtists) &&
                     taken.none { QueueBuilder.isSameRecording(it, candidate) } &&
                     (seedIsVariant || seedIsPodcast || !VARIANT_NOISE.containsMatchIn(candidate.title))
             }
             .distinctBy { QueueBuilder.normalisedTitle(it.title) + "|" + QueueBuilder.artistSet(it.artist).sorted().joinToString(",") }
             .toList()
 
+        // Preserve music-video-heavy regional queues (e.g. Javanese/Indonesian) instead of
+        // wiping them out when only 1-2 English audio catalogue tracks appear.
         val videoFiltered = if (preferVideos) {
             val vids = eligible.filter { it.isVideo }
             if (vids.size >= QueueBuilder.MIN_VIDEO_STATION) vids else eligible
         } else {
-            eligible.filterNot { it.isVideo }.ifEmpty { eligible }
+            val audioOnly = eligible.filterNot { it.isVideo }
+            if (audioOnly.size >= minOf(limit, 5) || audioOnly.size == eligible.size) audioOnly else eligible
         }
 
-        // Score every candidate against the seed, session taste, and acoustic profile.
+        // Score every candidate against the seed's scene, graph rank, session taste, and audio profile.
         val scored = videoFiltered.mapIndexed { index, candidate ->
+            val fromSecondary = primaryCandidateIds != null && candidate.videoId !in primaryCandidateIds
             val score = scoreCandidate(
                 candidate = candidate,
                 sourceRankIndex = index,
@@ -372,6 +465,8 @@ object SmartRecommender {
                 candidateAnalysis = analysisFor(candidate.videoId)?.takeIf { it.isUsable },
                 signals = signals,
                 seedIsPodcast = seedIsPodcast,
+                seedScene = seedScene,
+                fromSecondarySource = fromSecondary,
             )
             candidate to score
         }.sortedByDescending { it.second }
@@ -432,37 +527,51 @@ object SmartRecommender {
         candidateAnalysis: TrackAnalysis?,
         signals: TasteSignals,
         seedIsPodcast: Boolean = false,
+        seedScene: LanguageScene = LanguageScene.UNKNOWN,
+        fromSecondarySource: Boolean = false,
     ): Double {
-        // Small tie-breaker from source ordering (BitChord's own signals dominate).
+        // Anchor strongly on YouTube's direct seed neighborhood so next tracks stay genuinely related.
         val rankRelevance = if (totalCandidates > 1) {
-            1.0 - (sourceRankIndex.toDouble() / totalCandidates.toDouble()) * 0.8
+            1.0 - (sourceRankIndex.toDouble() / totalCandidates.toDouble()) * 0.85
         } else {
             1.0
         }
-        var score = rankRelevance * 0.15
+        var score = rankRelevance * 1.15
+        if (fromSecondarySource) score -= 1.4
 
         // Filter out any artist explicitly blocked by the user (#28).
-        if (isArtistBlocked(candidate.artist)) return -100.0
+        if (isArtistBlockedIn(candidate.artist, signals.blockedArtists)) return -100.0
 
         val candidateArtists = QueueBuilder.artistSet(candidate.artist)
+        val sameSeedArtist = candidateArtists.any { it in seedArtists }
 
-        // Taste profile signals (likes, completed plays, early skips).
-        if (candidate.videoId in signals.likedVideoIds) {
-            score += 0.8
+        // Language / cultural-scene coherence prevents jarring jumps (e.g. Javanese -> English).
+        if (seedScene != LanguageScene.UNKNOWN && !sameSeedArtist) {
+            val candScene = detectLanguageScene(candidate.title, candidate.artist)
+            score += sceneCoherenceScore(seedScene, candScene)
         }
+
+        // Taste profile signals (likes, completed plays, early skips) — capped once per candidate
+        // so collaborations never stack arbitrarily above the playing track's scene.
+        if (candidate.videoId in signals.likedVideoIds) {
+            score += 0.65
+        }
+        var bestArtistAffinity = 0.0
+        var maxArtistSkips = 0
         for (artist in candidateArtists) {
             val affinity = signals.affinityArtists[artist] ?: 0.0
-            score += min(1.5, affinity * 0.45)
-
+            if (affinity > bestArtistAffinity) bestArtistAffinity = affinity
             val skips = signals.skippedArtists[artist] ?: 0
-            if (skips > 0) {
-                score -= skips * 1.35
-            }
+            if (skips > maxArtistSkips) maxArtistSkips = skips
+        }
+        score += min(1.2, bestArtistAffinity * 0.4)
+        if (maxArtistSkips > 0) {
+            score -= maxArtistSkips * 1.35
         }
 
-        // Mild seed-artist familiarity boost + session collaborative co-occurrence boost.
-        if (candidateArtists.any { it in seedArtists }) {
-            score += 0.35
+        // Mild seed-artist familiarity boost + same-scene session co-occurrence boost.
+        if (sameSeedArtist) {
+            score += 0.45
         }
         var coBoost = 0.0
         for (seedArtist in seedArtists) {
@@ -471,7 +580,7 @@ object SmartRecommender {
                 coBoost += neighbors[candArtist] ?: 0.0
             }
         }
-        score += min(1.2, coBoost * 0.45)
+        score += min(0.95, coBoost * 0.35)
 
         // Acoustic & harmonic continuity when offline/cached analysis is available.
         if (seedAnalysis != null && candidateAnalysis != null) {
@@ -481,7 +590,6 @@ object SmartRecommender {
             ) {
                 val alignedBpm = alignTempoOctave(seedAnalysis.bpm, candidateAnalysis.bpm)
                 val bpmDiffRatio = abs(alignedBpm - seedAnalysis.bpm) / seedAnalysis.bpm
-                // Smooth Gaussian-like decay: 0% diff -> +1.4, 15% diff -> +0.5, >30% -> 0.
                 score += 1.4 * exp(-(bpmDiffRatio * bpmDiffRatio) / (2.0 * 0.12 * 0.12))
             }
 
@@ -499,15 +607,14 @@ object SmartRecommender {
                 score += max(0.0, 0.85 - energyDiff * 1.6)
             }
 
-            // Gentle vocal-flow continuity & vocal-safe AutoMix cue bonus (#29).
             val vocalDiff = abs(seedAnalysis.vocalProbability - candidateAnalysis.vocalProbability)
             score += max(0.0, 0.35 - vocalDiff * 0.5)
             if (seedAnalysis.vocalProbability < 0.45 && candidateAnalysis.vocalProbability < 0.45) {
-                score += 0.3
+                score += 0.25
             }
 
-            // Time-of-day mood alignment (#17).
-            score += timeMoodBonus(candEnergy, candidateAnalysis.bpm)
+            // Gentle wall-clock tie-breaker so time of day never overrides the playing song's vibe.
+            score += timeMoodBonus(candEnergy, candidateAnalysis.bpm) * 0.4
         }
 
         // Duration sanity: avoid super-short clips (<45s) or >12m tracks unless listening to podcasts.
@@ -519,6 +626,40 @@ object SmartRecommender {
         }
 
         return score
+    }
+
+    internal fun detectLanguageScene(title: String, artist: String): LanguageScene {
+        val text = "$title $artist"
+        if (HANGUL_REGEX.containsMatchIn(text)) return LanguageScene.KOREAN
+        if (KANA_REGEX.containsMatchIn(text)) return LanguageScene.JAPANESE
+        if (CJK_REGEX.containsMatchIn(text)) return LanguageScene.CHINESE
+        if (THAI_REGEX.containsMatchIn(text)) return LanguageScene.THAI
+        if (ARABIC_REGEX.containsMatchIn(text)) return LanguageScene.ARABIC
+        if (DEVANAGARI_REGEX.containsMatchIn(text)) return LanguageScene.HINDI
+        if (CYRILLIC_REGEX.containsMatchIn(text)) return LanguageScene.CYRILLIC
+        if (JAVANESE_SCENE_REGEX.containsMatchIn(text)) return LanguageScene.JAVANESE
+        if (INDONESIAN_SCENE_REGEX.containsMatchIn(text)) return LanguageScene.INDONESIAN
+        if (ENGLISH_WORDS_REGEX.findAll(title.lowercase()).take(2).count() >= 1 &&
+            !INDONESIAN_WORDS_SOFT.containsMatchIn(title)
+        ) {
+            return LanguageScene.ENGLISH
+        }
+        return LanguageScene.UNKNOWN
+    }
+
+    private fun scenesCompatible(a: LanguageScene, b: LanguageScene): Boolean {
+        if (a == LanguageScene.UNKNOWN || b == LanguageScene.UNKNOWN) return true
+        if (a == b) return true
+        return (a == LanguageScene.JAVANESE && b == LanguageScene.INDONESIAN) ||
+            (a == LanguageScene.INDONESIAN && b == LanguageScene.JAVANESE)
+    }
+
+    private fun sceneCoherenceScore(seed: LanguageScene, cand: LanguageScene): Double = when {
+        cand == LanguageScene.UNKNOWN -> 0.0
+        seed == cand -> 1.35
+        (seed == LanguageScene.JAVANESE && cand == LanguageScene.INDONESIAN) ||
+            (seed == LanguageScene.INDONESIAN && cand == LanguageScene.JAVANESE) -> 0.45
+        else -> -2.6
     }
 
     internal fun harmonicCompatibilityBonus(seedKey: String, candidateKey: String): Double {
@@ -536,7 +677,8 @@ object SmartRecommender {
 
     private fun parseCamelotPosition(raw: String): Pair<Int, Boolean>? {
         val trimmed = raw.trim().lowercase()
-        val isMinor = trimmed.endsWith("m") || trimmed.contains("minor")
+        val isMinor = trimmed.endsWith("minor") || trimmed.endsWith("min") ||
+            (trimmed.endsWith("m") && !trimmed.endsWith("maj"))
         val root = trimmed
             .removeSuffix("minor")
             .removeSuffix("major")
@@ -700,13 +842,12 @@ object SmartRecommender {
         if (shelves.isEmpty()) return shelves
         val mood = detectTimeMood()
         val scoredShelves = shelves.mapNotNull { shelf ->
-            if (isRegionalClutter(shelf.title, signals)) return@mapNotNull null
+            if (isRegionalClutter(shelf.title, emptySet(), signals)) return@mapNotNull null
             val filteredItems = shelf.items.filterNot { item ->
                 val artistKeys = extractArtistKeys(item.subtitle)
-                val itemBlocked = artistKeys.any { key -> isArtistBlocked(key) } ||
-                    isArtistBlocked(item.title) ||
+                val itemBlocked = artistKeys.any { key -> key in signals.blockedArtists } ||
                     (item.videoId != null && item.videoId in signals.skippedVideoIds)
-                itemBlocked || isRegionalClutter("${item.title} ${item.subtitle}", signals)
+                itemBlocked || isRegionalClutter("${item.title} ${item.subtitle}", artistKeys, signals)
             }
             if (filteredItems.isEmpty()) return@mapNotNull null
 
@@ -740,9 +881,9 @@ object SmartRecommender {
         return results
             .filterNot { result ->
                 when (result) {
-                    is SearchResult.TopTrack -> isArtistBlocked(result.song.artist)
-                    is SearchResult.Track -> isArtistBlocked(result.song.artist)
-                    is SearchResult.Browse -> isArtistBlocked(result.item.subtitle) || isArtistBlocked(result.item.title)
+                    is SearchResult.TopTrack -> isArtistBlockedIn(result.song.artist, signals.blockedArtists)
+                    is SearchResult.Track -> isArtistBlockedIn(result.song.artist, signals.blockedArtists)
+                    is SearchResult.Browse -> extractArtistKeys(result.item.subtitle).any { it in signals.blockedArtists }
                 }
             }
             .mapIndexed { idx, result ->
@@ -814,8 +955,9 @@ object SmartRecommender {
         val mood = detectTimeMood()
         return mixes
             .filterNot {
-                isArtistBlocked(it.item.subtitle) || isArtistBlocked(it.item.title) ||
-                    isRegionalClutter("${it.englishTitle} ${it.item.title} ${it.item.subtitle}", signals)
+                val keys = extractArtistKeys(it.item.subtitle)
+                keys.any { k -> k in signals.blockedArtists } ||
+                    isRegionalClutter("${it.englishTitle} ${it.item.title} ${it.item.subtitle}", keys, signals)
             }
             .mapIndexed { idx, mix ->
                 val score = scoreShelfItem(mix.item, idx, mixes.size, signals, mood) +
@@ -868,19 +1010,44 @@ object SmartRecommender {
         }
     }
 
-    private fun isRegionalClutter(text: String, signals: TasteSignals): Boolean {
+    private fun isRegionalClutter(text: String, artistKeys: Set<String>, signals: TasteSignals): Boolean {
         if (!REGIONAL_CLUTTER.containsMatchIn(text)) return false
-        val artists = QueueBuilder.artistSet(text)
-        // Allow only if the user explicitly has positive affinity for this artist.
-        return artists.none { (signals.affinityArtists[it] ?: 0.0) > 0.5 }
+        // Allow immediately if the user listens to or likes any artist on this shelf/item.
+        return artistKeys.none { (signals.affinityArtists[it] ?: 0.0) > 0.35 }
     }
 
     private val REGIONAL_CLUTTER = Regex(
-        """\b(?:dangdut|koplo|campursari|monsoon\s+melancholy|bhojpuri|bhangra|tarling|jaipong)\b""",
+        """\b(?:monsoon\s+melancholy|bhojpuri|bhangra|tarling|jaipong)\b""",
         RegexOption.IGNORE_CASE,
     )
 
-    private val ARTIST_LEAD_SPLIT = Regex("""\s*(?:,|&|feat\.?|ft\.?|x|×)\s*""", RegexOption.IGNORE_CASE)
+    private val HANGUL_REGEX = Regex("""[\uAC00-\uD7AF\u1100-\u11FF]""")
+    private val KANA_REGEX = Regex("""[\u3040-\u30FF]""")
+    private val CJK_REGEX = Regex("""[\u4E00-\u9FFF]""")
+    private val THAI_REGEX = Regex("""[\u0E00-\u0E7F]""")
+    private val ARABIC_REGEX = Regex("""[\u0600-\u06FF]""")
+    private val DEVANAGARI_REGEX = Regex("""[\u0900-\u097F]""")
+    private val CYRILLIC_REGEX = Regex("""[\u0400-\u04FF]""")
+
+    private val JAVANESE_SCENE_REGEX = Regex(
+        """\b(?:tresno|ati|kangen|cidro|loro|kowe|iso|ora|sliramu|nresnani|rasah|dadi|banyu|langit|kalung|lintang|tatu|ambyar|sugeng|koplo|dangdut|campursari|pop\s+jawa|jawa|keroncong|ndarboy|denny\s+caknan|didi\s+kemp(?:ot)?|happy\s+asmara|guyon\s+waton|aftershine|gildcoustic|gilga\s+sahid|masdddho|ngatmombilung|losskita|damara\s+de|hendra\s+kumbara|niken\s+salindry|yeni\s+inka|lala\s+widy|cak\s+percil|sinden|javanese|nyidam|sari|bojo|sampek|tekan|wes|mbuh|kelingan|pengen|ora\s+iso|ojo|nglarani|gusti|dalan|liyan|kartonyono|widodari|kalih\s+welasku|nem(?:en|u)|rungkad|satru|lintang\s+ati|cundamani|saness?|sewu\s+kutho|pamer\s+bojo|tanjung\s+mas|mendung\s+tanpo\s+udan)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val INDONESIAN_SCENE_REGEX = Regex(
+        """\b(?:cinta|rindu|hatiku|hati|aku|kamu|jangan|selalu|untuk|dengan|malam|senja|sepi|kenangan|pilu|luka|pulang|sendiri|menunggu|bersama|kasih|sakit|bahagia|pergi|tinggal|tiara\s+andini|tulus|hindia|bernadya|sheila\s+on\s+7|dewa\s+19|noah|peterpan|fiersa\s+besari|nadin\s+amizah|pamungkas|kunto\s+aji|sal\s+priadi|for\s+revenge|yura\s+yunita|mahalini|lyodra|rizky\s+febian|fabio\s+asher|judika|budi\s+doremi|andmesh|vierratale|wali|st12|armada|kangen\s+band|ungu|payung\s+teduh|fourtwnty|juicy\s+luicy|lomba\s+sihir|reality\s+club|lagu\s+indonesia|pop\s+indonesia|indo)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val INDONESIAN_WORDS_SOFT = Regex(
+        """\b(?:aku|kamu|yang|dan|di|ke|tak|tidak|bisa|sudah|masih|dalam|rasa|jiwa|nanti|sampai|kalau|bila|lagi|saja|juga|tentang)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val ENGLISH_WORDS_REGEX = Regex(
+        """\b(?:the|you|your|me|my|love|baby|tonight|heart|don't|can't|won't|never|always|without|forever|with|from|that|this|what|when|just|like|know|feel|want|got|back|night|girl|boy|time|life|world|stay|away|gone|hold|eyes|mind|dream|need|break|down|over|again|still|lost|cold|burn|falling|lonely|beautiful|sweet|good|bad|sorry)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    // Require whitespace around x / × so artist names like "Alex" or "Rex" are never truncated.
+    private val ARTIST_LEAD_SPLIT = Regex("""\s*(?:,|&|\bfeat\.?|\bft\.?)\s*|\s+[x×]\s+""", RegexOption.IGNORE_CASE)
     private val SUBTITLE_META_TOKEN = Regex(
         """^(?:song|single|video|album|playlist|ep|podcast|episode|\d{4}|\d+(?:\.\d+)?[kmb]?\s*(?:views|plays|songs|tracks|listeners|subscribers|ditonton|lagu).*|\d{1,2}:\d{2}(?::\d{2})?)$""",
         RegexOption.IGNORE_CASE,
@@ -891,7 +1058,7 @@ object SmartRecommender {
         RegexOption.IGNORE_CASE,
     )
     private val PODCAST_TEXT = Regex(
-        """\b(?:podcast|episode|talk|interview|audiobook)\b""",
+        """\b(?:podcast|audiobook|talkshow|close\s+the\s+door|podkesmas)\b""",
         RegexOption.IGNORE_CASE,
     )
 }

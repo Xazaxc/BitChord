@@ -83,15 +83,15 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         mkdir -p release-apks
-        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit42-HP-universal.apk
-        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit42-HP-arm64.apk
-        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit42-TV-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit43-HP-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit43-HP-arm64.apk
+        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit43-TV-universal.apk
         for old in $(gh release view v1.11.1-custom --json assets -q '.assets[].name'); do
           case "$old" in
             *.apk) gh release delete-asset v1.11.1-custom "$old" --yes || true ;;
           esac
         done
         gh release edit v1.11.1-custom \
-          --title "BitChord v1.11.1 (Edit #42)" \
-          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Perbaikan Edit #41 + #42: (1) Origin Island / Live Updates real-time (periodic MediaSession heartbeat, wrapped callback artwork async, channel VISIBILITY_PUBLIC, metadata bersih); (2) Widget responsif & sinkron (fast-path in-process PlaybackService tanpa MediaController/goAsync, Mutex FIFO); (3) Fix visibilitas internal MediaWidget.refresh; (4) Library kembali lengkap seperti versi asli (Playlists + Subscriptions + Podcasts, pagination 100 item) dengan deteksi musik/cover/live session jauh lebih akurat (NPR Music, Tiny Desk, COLORS, KEXP, The First Take, VEVO, - Topic, cover piano/guitar/vocal/acoustic) dan otomatis menyembunyikan playlist kosong atau non-musik (seperti math/next video) agar tidak muncul kartu No tracks. Untuk HP Android gunakan **BitChord-v1.11.1-Edit42-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit42-TV-universal.apk**."
+          --title "BitChord v1.11.1 (Edit #43)" \
+          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Peningkatan algoritma rekomendasi, lagu selanjutnya, radio & shuffle (deteksi keselarasan bahasa/scene agar lagu Jawa tidak melompat ke Inggris, tidak lagi menghapus video Jawa di radio, seedAccountTaste tidak mencemari recentSeeds, Start Radio murni 100% seed aktif, AutoPlay 5:1 konservatif & jangkar posisi #1, perbaikan ARTIST_LEAD_SPLIT Alex/Rex, kunci minor min, thread safety, dan artist-spread di QueueShuffle) + sinkronisasi Subscribe/Unsubscribe artis langsung ke akun Google YouTube & YouTube Music via YouTube Data API v3 (scope youtube + re-consent otomatis). Untuk HP Android gunakan **BitChord-v1.11.1-Edit43-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit43-TV-universal.apk**."
         gh release upload v1.11.1-custom release-apks/*.apk --clobber

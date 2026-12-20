@@ -1446,12 +1446,16 @@ object InnertubeParser {
             albumId = credits.albumId,
             albumName = credits.albumName,
             // A catalogue track is credited "Artist • Album • Year"; the
-            // matching music video is "Artist • 417M views • 2.4M likes".
-            isVideo = byline.any { it.contains("views", ignoreCase = true) },
+            // matching music video carries a non-ATV musicVideoType or view count
+            // (including localized labels such as "ditonton").
+            isVideo = renderer.musicVideoType()?.let { it != MUSIC_VIDEO_TYPE_ATV && it != MUSIC_VIDEO_TYPE_PODCAST_EPISODE }
+                ?: byline.any { VIDEO_VIEWS_TOKEN.containsMatchIn(it) },
             isPodcast = renderer.musicVideoType() == MUSIC_VIDEO_TYPE_PODCAST_EPISODE,
             isExplicit = renderer.hasExplicitBadge(),
         )
     }
+
+    private val VIDEO_VIEWS_TOKEN = Regex("""\b(?:views|ditonton|vistas|vues|aufrufe|visualiza[cç][oõ]es|penayangan)\b""", RegexOption.IGNORE_CASE)
 
     /**
      * The other version of [videoId] as YouTube Music itself pairs it — the
