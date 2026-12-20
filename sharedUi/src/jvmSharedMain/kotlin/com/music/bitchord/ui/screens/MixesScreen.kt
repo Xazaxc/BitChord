@@ -109,14 +109,14 @@ fun MixesScreen(
             emptyList()
         } else {
             buildList {
-                if (sections.smart.isNotEmpty()) add("Smart")
-                if (sections.stations.isNotEmpty()) add("Stations")
+                if (sections.smart.isNotEmpty()) add("For You")
+                if (sections.stations.isNotEmpty()) add("Radio Stations")
                 if (sections.yours.isNotEmpty()) add("Your Mixes")
                 sections.moods.forEach { add(it.name) }
             }
         }
     }
-    var selectedRadioTab by remember { mutableStateOf("Smart") }
+    var selectedRadioTab by remember { mutableStateOf("For You") }
     LaunchedEffect(filterTabs) {
         if (filterTabs.isNotEmpty() && selectedRadioTab !in filterTabs) {
             selectedRadioTab = filterTabs.first()
@@ -135,19 +135,28 @@ fun MixesScreen(
         ) {
             if (title != null) {
                 item(key = "title") {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.displayLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        // Explore's exact spacing, so the heading stays put when
-                        // switching between the tabs that carry one.
+                    Column(
                         modifier = Modifier.padding(
                             start = PAGE_GUTTER,
                             end = PAGE_GUTTER,
                             top = 8.dp,
-                            bottom = 14.dp,
+                            bottom = 12.dp,
                         ),
-                    )
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.displayLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        Text(
+                            text = "Curated mixes & stations tuned to your taste",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
                 }
             }
             // Every mix here is made from an account's listening; signed out
@@ -191,7 +200,7 @@ fun MixesScreen(
                                 }
                             }
                         }
-                        if (selectedRadioTab == "Smart" && sections.smart.isNotEmpty()) {
+                        if (selectedRadioTab == "For You" && sections.smart.isNotEmpty()) {
                             item(key = "smart") {
                                 SmartMixGrid(
                                     items = sections.smart,
@@ -200,7 +209,7 @@ fun MixesScreen(
                                 )
                             }
                         }
-                        if (selectedRadioTab == "Stations" && sections.stations.isNotEmpty()) {
+                        if (selectedRadioTab == "Radio Stations" && sections.stations.isNotEmpty()) {
                             item(key = "stations") {
                                 StationGrid(sections.stations, onItemClick, onItemLongPress)
                             }

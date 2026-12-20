@@ -884,11 +884,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         (_library.value as? UiState.Success)?.data?.likedSongs?.firstOrNull { it.videoId == videoId }?.let { return it }
         (_history.value as? UiState.Success)?.data?.firstOrNull { it.videoId == videoId }?.let { return it }
         com.music.bitchord.playback.SmartRecommender.recentPlayedSongs().firstOrNull { it.videoId == videoId }?.let { return it }
-        (_searchResults.value as? UiState.Success)?.data?.forEach { res ->
-            when (res) {
-                is SearchResult.TopTrack -> if (res.song.videoId == videoId) return res.song
-                is SearchResult.Track -> if (res.song.videoId == videoId) return res.song
-                is SearchResult.Browse -> Unit
+        val searchList = (_results.value as? UiState.Success)?.data
+        if (searchList != null) {
+            for (res in searchList) {
+                when (res) {
+                    is SearchResult.TopTrack -> if (res.song.videoId == videoId) return res.song
+                    is SearchResult.Track -> if (res.song.videoId == videoId) return res.song
+                    is SearchResult.Browse -> Unit
+                }
             }
         }
         return null

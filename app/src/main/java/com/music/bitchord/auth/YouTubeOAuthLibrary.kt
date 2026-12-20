@@ -157,8 +157,8 @@ object YouTubeOAuthLibrary {
     ): Boolean {
         // YouTube Data API v3 categoryId "10" is strictly Music.
         if (categoryId == "10") return true
-        // Reject obvious non-music topics when categoryId != 10 (e.g. gaming, vlogs, tech, sports).
-        val nonMusicTopics = listOf("Video_game", "Gaming", "Vlog", "Entertainment", "Film", "Sports", "Technology", "Television", "Comedy", "Lifestyle", "Food", "Tourism")
+        // Reject pure non-music topics when categoryId != 10 (vlogs/podcasts are allowed).
+        val nonMusicTopics = listOf("Video_game", "Gaming", "Sports", "Technology", "Television", "Food", "Tourism")
         if (topics.any { t -> nonMusicTopics.any { bad -> t.contains(bad, ignoreCase = true) } }) {
             return false
         }

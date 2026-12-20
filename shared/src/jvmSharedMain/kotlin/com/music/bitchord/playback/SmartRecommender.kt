@@ -188,24 +188,40 @@ object SmartRecommender {
     }
 
     /**
-     * Spotify-style Smart Shuffle (#27): injects 1 BPM/mood-matched discovery
-     * track after every [interval] songs from the user's own playlist.
+     * Artist-Spread Smart Shuffle: spaces out same-artist tracks evenly across the
+     * shuffled playlist and injects 1 discovery track every [interval] songs without
+     * clustering the same artist back-to-back.
      */
     fun smartShuffle(
         playlistSongs: List<Song>,
         discoveryPool: List<Song>,
         interval: Int = 3,
     ): List<Song> {
-        if (playlistSongs.isEmpty() || discoveryPool.isEmpty()) return playlistSongs
-        val seen = playlistSongs.mapTo(HashSet()) { it.videoId }
-        val fresh = discoveryPool.filter { it.videoId !in seen && !isArtistBlocked(it.artist) }
-        if (fresh.isEmpty()) return playlistSongs
-        val out = ArrayList<Song>(playlistSongs.size + fresh.size)
-        var discIdx = 0
-        playlistSongs.forEachIndexed { idx, song ->
+        if (playlistSongs.isEmpty()) return playlistSongs
+        // Spread same-artist songs evenly instead of letting two tracks by one artist cluster.
+        val remaining = playlistSongs.shuffled().toMutableList()
+        val spread = ArrayList<Song>(remaining.size)
+        var lastArtists = emptySet<String>()
+        while (remaining.isNotEmpty()) {
+            val pickIdx = remaining.indexOfFirst { cand ->
+                QueueBuilder.artistSet(cand.artist).none { it in lastArtists }
+            }.let { if (it >= 0) it else 0 }
+            val chosen = remaining.removeAt(pickIdx)
+            spread += chosen
+            lastArtists = QueueBuilder.artistSet(chosen.artist)
+        }
+        if (discoveryPool.isEmpty()) return spread
+        val seen = spread.mapTo(HashSet()) { it.videoId }
+        val fresh = discoveryPool.filter { it.videoId !in seen && !isArtistBlocked(it.artist) }.toMutableList()
+        if (fresh.isEmpty()) return spread
+        val out = ArrayList<Song>(spread.size + fresh.size)
+        spread.forEachIndexed { idx, song ->
             out += song
-            if ((idx + 1) % interval == 0 && discIdx < fresh.size) {
-                out += fresh[discIdx++]
+            if ((idx + 1) % interval == 0 && fresh.isNotEmpty()) {
+                val prevA = QueueBuilder.artistSet(song.artist)
+                val freshIdx = fresh.indexOfFirst { QueueBuilder.artistSet(it.artist).none { a -> a in prevA } }
+                    .let { if (it >= 0) it else 0 }
+                out += fresh.removeAt(freshIdx)
             }
         }
         return out
