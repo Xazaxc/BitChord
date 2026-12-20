@@ -1458,6 +1458,7 @@ class PlaybackService : MediaLibraryService() {
             loadLyricsForCurrentTrack()
             if (exoPlayer.isPlaying) startLyricsTicker()
             refreshCustomLayouts()
+            publishWidgetState()
         }
 
         /**
@@ -1575,6 +1576,7 @@ class PlaybackService : MediaLibraryService() {
                 speakers.onLocalQueueChanged()
                 saveQueueSnapshot(exoPlayer)
                 refreshCustomLayouts()
+                publishWidgetState()
                 // Queue edits can remove AutoPlay's whole tail while leaving
                 // its old seed memoized. Detect that state at its source and
                 // make the current track eligible for a fresh load.
@@ -7593,6 +7595,7 @@ class PlaybackService : MediaLibraryService() {
             // Clearing the queue is a real state: do not leave the launcher
             // and the watch showing the last track's controls forever.
             MediaWidgetSnapshot.save(this, MediaWidgetSnapshot.EMPTY)
+            MediaWidget.refresh(this)
             return
         }
         // LikeState only knows ratings this process has seen: a fresh service

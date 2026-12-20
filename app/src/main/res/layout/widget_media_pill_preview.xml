@@ -1,8 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  What the picker shows for the 4×1 widget on API 31+: widget_media_pill with
-  stand-in text, no ids and no press states. See that file for the layout.
--->
+<!-- API 31+ picker preview mirroring widget_media_pill.xml with sample text and no IDs. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent">
@@ -24,13 +21,9 @@
             android:layout_height="match_parent"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingLeft="7dp"
-            android:paddingRight="12dp">
+            android:paddingLeft="9dp"
+            android:paddingRight="10dp">
 
-            <!--
-              The bitmap arrives already cut to a circle — see MediaWidgetPill. The
-              oval background is only what shows before it does.
-            -->
             <ImageView
                 android:layout_width="@dimen/widget_pill_art"
                 android:layout_height="@dimen/widget_pill_art"
@@ -41,32 +34,28 @@
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginLeft="6dp"
-                android:layout_marginTop="4dp"
+                android:layout_marginLeft="10dp"
                 android:layout_weight="1"
+                android:gravity="center_vertical"
                 android:orientation="vertical">
 
-                <!--
-                  Inset by the star's own inset inside its button (9dp of padding
-                  plus the glyph's side bearing), so the text starts exactly above
-                  the star rather than to the left of it.
-                -->
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
-                    android:fontFamily="@font/sf_pro_display_semibold"
+                    android:fontFamily="@font/sf_pro_display_bold"
                     android:includeFontPadding="false"
                     android:maxLines="1"
-                    android:paddingLeft="10dp"
-                    android:paddingRight="10dp"
+                    android:paddingLeft="4dp"
+                    android:paddingRight="4dp"
                     android:text="@string/widget_preview_pill"
                     android:textColor="#FFFFFFFF"
-                    android:textSize="16sp" />
+                    android:textSize="14sp" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="@dimen/widget_button_pill"
+                    android:layout_height="@dimen/widget_play_pill"
+                    android:layout_marginTop="4dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
@@ -74,7 +63,7 @@
                         android:layout_width="@dimen/widget_button_pill"
                         android:layout_height="@dimen/widget_button_pill"
                         android:contentDescription="@string/like"
-                        android:padding="9dp"
+                        android:padding="6dp"
                         android:src="@drawable/ic_widget_star" />
 
                     <FrameLayout
@@ -86,31 +75,32 @@
                         android:layout_width="@dimen/widget_button_pill"
                         android:layout_height="@dimen/widget_button_pill"
                         android:contentDescription="@string/widget_previous"
-                        android:padding="6dp"
+                        android:padding="4dp"
                         android:src="@drawable/ic_widget_previous" />
 
                     <FrameLayout
                         android:layout_width="0dp"
                         android:layout_height="1dp"
-                        android:layout_weight="1" />
+                        android:layout_weight="0.6" />
 
                     <ImageView
-                        android:layout_width="@dimen/widget_button_pill"
-                        android:layout_height="@dimen/widget_button_pill"
+                        android:layout_width="@dimen/widget_play_pill"
+                        android:layout_height="@dimen/widget_play_pill"
+                        android:background="@drawable/widget_play_circle"
                         android:contentDescription="@string/widget_play"
-                        android:padding="4dp"
-                        android:src="@drawable/ic_widget_play" />
+                        android:padding="7dp"
+                        android:src="@drawable/ic_widget_play_dark" />
 
                     <FrameLayout
                         android:layout_width="0dp"
                         android:layout_height="1dp"
-                        android:layout_weight="1" />
+                        android:layout_weight="0.6" />
 
                     <ImageView
                         android:layout_width="@dimen/widget_button_pill"
                         android:layout_height="@dimen/widget_button_pill"
                         android:contentDescription="@string/widget_next"
-                        android:padding="6dp"
+                        android:padding="4dp"
                         android:src="@drawable/ic_widget_next" />
 
                     <FrameLayout
@@ -122,7 +112,7 @@
                         android:layout_width="@dimen/widget_button_pill"
                         android:layout_height="@dimen/widget_button_pill"
                         android:contentDescription="@string/shuffle_off"
-                        android:padding="8dp"
+                        android:padding="6dp"
                         android:src="@drawable/ic_widget_shuffle" />
                 </LinearLayout>
             </LinearLayout>

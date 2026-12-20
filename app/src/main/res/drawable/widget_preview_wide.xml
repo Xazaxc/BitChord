@@ -1,9 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  Picker artwork for the 4×2 widget, on hosts older than API 31. See
-  widget_preview_square for why the band is part of the background gradient.
-  The two bars on the left stand in for the title and artist lines.
--->
+<!-- Pre-API 31 picker artwork matching the 4x2 Spotify/Apple Music card silhouette. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="250dp"
@@ -11,34 +7,52 @@
     android:viewportWidth="250"
     android:viewportHeight="110">
 
-    <path android:pathData="M12,0 L238,0 A12,12 0 0 1 250,12 L250,98 A12,12 0 0 1 238,110 L12,110 A12,12 0 0 1 0,98 L0,12 A12,12 0 0 1 12,0 Z">
+    <path android:pathData="M24,0 L226,0 A24,24 0 0 1 250,24 L250,86 A24,24 0 0 1 226,110 L24,110 A24,24 0 0 1 0,86 L0,24 A24,24 0 0 1 24,0 Z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:endX="0"
+                android:endX="250"
                 android:endY="110"
                 android:startX="0"
                 android:startY="0"
                 android:type="linear">
-                <item android:color="#FF2E3446" android:offset="0" />
-                <item android:color="#FF1B2130" android:offset="0.45" />
-                <item android:color="#FF07090E" android:offset="1" />
+                <item android:color="#FF27344A" android:offset="0" />
+                <item android:color="#FF1A2230" android:offset="0.5" />
+                <item android:color="#FF0D1119" android:offset="1" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- Title and artist. -->
-    <path android:pathData="M18,73L104,73" android:strokeColor="#FFFFFFFF" android:strokeLineCap="round" android:strokeWidth="7" />
-    <path android:pathData="M18,89L74,89" android:strokeColor="#8CFFFFFF" android:strokeLineCap="round" android:strokeWidth="6" />
+    <!-- Rounded-square cover placeholder. -->
+    <path
+        android:fillColor="#FF253042"
+        android:pathData="M23,12 L49,12 A11,11 0 0 1 60,23 L60,49 A11,11 0 0 1 49,60 L23,60 A11,11 0 0 1 12,49 L12,23 A11,11 0 0 1 23,12 Z"
+        android:strokeColor="#2EFFFFFF"
+        android:strokeWidth="1" />
 
-    <!-- Transport, right-aligned in the band: previous, play, next. -->
-    <group android:translateX="160" android:translateY="68" android:scaleX="1" android:scaleY="1">
+    <!-- Title and artist lines. -->
+    <path android:pathData="M72,30L168,30" android:strokeColor="#FFFFFFFF" android:strokeLineCap="round" android:strokeWidth="7" />
+    <path android:pathData="M72,44L128,44" android:strokeColor="#A6FFFFFF" android:strokeLineCap="round" android:strokeWidth="5" />
+
+    <!-- White circular Play CTA. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M125,65 A19,19 0 1 1 124.99,65 Z" />
+    <group android:translateX="115" android:translateY="74" android:scaleX="0.85" android:scaleY="0.85">
+        <path
+            android:fillColor="#FF121212"
+            android:pathData="M9.0,6.6L9.0,17.4L17.9,12Z"
+            android:strokeColor="#FF121212"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="2.4" />
+    </group>
+
+    <!-- Prev & Next. -->
+    <group android:translateX="76" android:translateY="74" android:scaleX="0.85" android:scaleY="0.85">
         <path android:pathData="M7,7.4L7,16.6" android:strokeColor="#FFFFFFFF" android:strokeLineCap="round" android:strokeWidth="2.4" />
         <path android:fillColor="#FFFFFFFF" android:pathData="M16.6,7.7L16.6,16.3L10.7,12Z" android:strokeColor="#FFFFFFFF" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="2.4" />
     </group>
-    <group android:translateX="188" android:translateY="68" android:scaleX="1" android:scaleY="1">
-        <path android:fillColor="#FFFFFFFF" android:pathData="M8.4,6.4L8.4,17.6L17.6,12Z" android:strokeColor="#FFFFFFFF" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="2.6" />
-    </group>
-    <group android:translateX="216" android:translateY="68" android:scaleX="1" android:scaleY="1">
+    <group android:translateX="154" android:translateY="74" android:scaleX="0.85" android:scaleY="0.85">
         <path android:fillColor="#FFFFFFFF" android:pathData="M7.4,7.7L7.4,16.3L13.3,12Z" android:strokeColor="#FFFFFFFF" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="2.4" />
         <path android:pathData="M17,7.4L17,16.6" android:strokeColor="#FFFFFFFF" android:strokeLineCap="round" android:strokeWidth="2.4" />
     </group>
