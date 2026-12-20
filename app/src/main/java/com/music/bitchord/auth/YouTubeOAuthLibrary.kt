@@ -411,7 +411,7 @@ object YouTubeOAuthLibrary {
             }
         }.getOrNull()
 
-    private fun parsePlaylistSongs(items: JsonArray): List<Song> = items.mapNotNull { el ->
+    private fun parsePlaylistSongs(items: List<kotlinx.serialization.json.JsonElement>): List<Song> = items.mapNotNull { el ->
         val obj = el.jsonObject
         val snippet = obj["snippet"]?.jsonObject ?: return@mapNotNull null
         val videoId = snippet["resourceId"]?.jsonObject?.get("videoId")?.jsonPrimitive?.content
