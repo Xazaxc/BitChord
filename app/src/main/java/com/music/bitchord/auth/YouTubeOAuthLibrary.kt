@@ -124,9 +124,23 @@ object YouTubeOAuthLibrary {
                 }
             }
 
+            val allPlaylistItems = buildList {
+                if (likedSongs.isNotEmpty()) {
+                    add(
+                        ShelfItem(
+                            title = "Liked Music",
+                            subtitle = "${likedSongs.size} lagu",
+                            thumbnailUrl = likedSongs.firstOrNull()?.thumbnailUrl,
+                            videoId = null,
+                            browseId = com.music.bitchord.data.YtMusicRepository.LIKED_MUSIC,
+                        ),
+                    )
+                }
+                addAll(playlistShelfItems)
+            }
             val shelves = buildList {
-                if (playlistShelfItems.isNotEmpty()) {
-                    add(HomeShelf(title = "Playlists", items = playlistShelfItems, layout = ShelfLayout.CARDS))
+                if (allPlaylistItems.isNotEmpty()) {
+                    add(HomeShelf(title = "Playlists", items = allPlaylistItems, layout = ShelfLayout.CARDS))
                 }
             }
 
@@ -135,6 +149,41 @@ object YouTubeOAuthLibrary {
                 librarySongs = likedSongs,
                 shelves = shelves,
             )
+        }
+    }
+
+    suspend fun fetchPlaylistSongs(accessToken: String, rawPlaylistId: String): Result<List<Song>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val playlistId = rawPlaylistId.removePrefix("VL")
+            val req = Request.Builder()
+                .url("https://www.googleapis.com/youtube/v3/playlistItems?part=snippet,contentDetails&playlistId=$playlistId&maxResults=50")
+                .header("Authorization", "Bearer $accessToken")
+                .build()
+            val body = Http.client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("YouTube Playlist API (${resp.code})")
+                resp.body?.string().orEmpty()
+            }
+            val items = json.parseToJsonElement(body).jsonObject["items"]?.jsonArray.orEmpty()
+            items.mapNotNull { el ->
+                val obj = el.jsonObject
+                val snippet = obj["snippet"]?.jsonObject ?: return@mapNotNull null
+                val videoId = snippet["resourceId"]?.jsonObject?.get("videoId")?.jsonPrimitive?.content
+                    ?: obj["contentDetails"]?.jsonObject?.get("videoId")?.jsonPrimitive?.content
+                    ?: return@mapNotNull null
+                val title = snippet["title"]?.jsonPrimitive?.content
+                    ?.takeIf { it != "Deleted video" && it != "Private video" }
+                    ?: return@mapNotNull null
+                val artist = snippet["videoOwnerChannelTitle"]?.jsonPrimitive?.content
+                    ?.removeSuffix(" - Topic")
+                    ?: snippet["channelTitle"]?.jsonPrimitive?.content.orEmpty()
+                val thumb = bestThumb(snippet["thumbnails"]?.jsonObject)
+                Song(
+                    videoId = videoId,
+                    title = title,
+                    artist = artist,
+                    thumbnailUrl = thumb,
+                )
+            }
         }
     }
 

@@ -83,15 +83,15 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         mkdir -p release-apks
-        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit34-HP-universal.apk
-        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit34-HP-arm64.apk
-        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit34-TV-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit35-HP-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit35-HP-arm64.apk
+        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit35-TV-universal.apk
         for old in $(gh release view v1.11.1-custom --json assets -q '.assets[].name'); do
           case "$old" in
             *.apk) gh release delete-asset v1.11.1-custom "$old" --yes || true ;;
           esac
         done
         gh release edit v1.11.1-custom \
-          --title "BitChord v1.11.1 (Edit #34)" \
-          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Perbaikan kompilasi MainViewModel (_results), redesain tab Radio ('For You' & 'Radio Stations' dengan subjudul menarik), pembaruan deteksi YouTube OAuth agar vlog & podcast tetap masuk, dan peningkatan Artist-Spread Smart Shuffle di SmartRecommender. Untuk HP Android gunakan **BitChord-v1.11.1-Edit34-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit34-TV-universal.apk**."
+          --title "BitChord v1.11.1 (Edit #35)" \
+          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Kartu 'Liked Music' otomatis ditambahkan ke Library OAuth, pembukaan playlist OAuth ('VL...') dan Liked Music ('VLLM') langsung memuat daftar lagu lewat YouTube Data API v3 playlistItems (mengatasi error 'No tracks' pada playlist pribadi/OAuth 4/7/8 lagu), serta sinkronisasi penuh lagu yang disukai. Untuk HP Android gunakan **BitChord-v1.11.1-Edit35-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit35-TV-universal.apk**."
         gh release upload v1.11.1-custom release-apks/*.apk --clobber

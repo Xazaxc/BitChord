@@ -3450,42 +3450,80 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
                 else -> {
-                    YtMusicRepository.browseSongs(browseId).fold(
-                        onSuccess = { page ->
-                            // Free here — the page that returned these rows is
-                            // the one thing that states who made the playlist,
-                            // so its own menu never has to go and ask. Recorded
-                            // even when the listing came back empty.
-                            page.owned?.let { setPlaylistOwned(browseId, it) }
-                            owned = page.owned
-                            // Only for the caller that had nothing: a card's own
-                            // title is what the user just tapped, and must not
-                            // be swapped for the header's wording underneath them.
-                            page.header?.let { header ->
-                                if (title.isBlank()) name = header.title
-                                // Album cards often only carry the artist, while
-                                // the page header also carries the release year.
-                                // Prefer that richer line so the year appears
-                                // directly below the artist on the album page.
-                                if (resolved == BrowseType.ALBUM && header.subtitle.isNotBlank()) {
-                                    credit = header.subtitle
-                                } else if (subtitle.isBlank()) {
-                                    credit = header.subtitle
+                    val hasCookie = Innertube.cookie?.let { AuthStore.hasApiSid(it) } == true
+                    val ytResult = if (hasCookie) YtMusicRepository.browseSongs(browseId) else null
+                    val ytPage = ytResult?.getOrNull()
+                    if (ytPage != null && ytPage.songs.isNotEmpty()) {
+                        ytPage.owned?.let { setPlaylistOwned(browseId, it) }
+                        owned = ytPage.owned
+                        ytPage.header?.let { header ->
+                            if (title.isBlank()) name = header.title
+                            if (resolved == BrowseType.ALBUM && header.subtitle.isNotBlank()) {
+                                credit = header.subtitle
+                            } else if (subtitle.isBlank()) {
+                                credit = header.subtitle
+                            }
+                            if (thumbnailUrl == null) artwork = header.thumbnailUrl
+                        }
+                        description = ytPage.description
+                        more = ytPage.continuation
+                        suggested = ytPage.suggested.withArtwork(thumbnailUrl ?: artwork)
+                        library = ytPage.library
+                        UiState.Success(ytPage.songs.withArtwork(thumbnailUrl ?: artwork))
+                    } else if (browseId == YtMusicRepository.LIKED_MUSIC) {
+                        val currentLiked = (_library.value as? UiState.Success)?.data?.likedSongs.orEmpty()
+                        val merged = (localLikedSongs + currentLiked).distinctBy { it.videoId }
+                        if (merged.isNotEmpty()) {
+                            UiState.Success(merged)
+                        } else {
+                            val token = authStore.youtubeOAuthToken
+                            val oauthLiked = if (!token.isNullOrBlank()) {
+                                com.music.bitchord.auth.YouTubeOAuthLibrary.fetchLibraryPage(token).getOrNull()?.likedSongs.orEmpty()
+                            } else emptyList()
+                            if (oauthLiked.isNotEmpty()) UiState.Success(oauthLiked)
+                            else UiState.Error(text(R.string.no_tracks_here))
+                        }
+                    } else if (browseId.startsWith("VL") && !authStore.youtubeOAuthToken.isNullOrBlank()) {
+                        com.music.bitchord.auth.YouTubeOAuthLibrary.fetchPlaylistSongs(
+                            authStore.youtubeOAuthToken!!,
+                            browseId,
+                        ).fold(
+                            onSuccess = { songs ->
+                                if (songs.isEmpty()) UiState.Error(text(R.string.no_tracks_here))
+                                else UiState.Success(songs.withArtwork(thumbnailUrl ?: artwork))
+                            },
+                            onFailure = {
+                                ytResult?.exceptionOrNull()?.let { ex -> UiState.Error(ex.friendly()) }
+                                    ?: UiState.Error(it.friendly())
+                            },
+                        )
+                    } else {
+                        ytResult?.fold(
+                            onSuccess = { page ->
+                                page.owned?.let { setPlaylistOwned(browseId, it) }
+                                owned = page.owned
+                                page.header?.let { header ->
+                                    if (title.isBlank()) name = header.title
+                                    if (resolved == BrowseType.ALBUM && header.subtitle.isNotBlank()) {
+                                        credit = header.subtitle
+                                    } else if (subtitle.isBlank()) {
+                                        credit = header.subtitle
+                                    }
+                                    if (thumbnailUrl == null) artwork = header.thumbnailUrl
                                 }
-                                if (thumbnailUrl == null) artwork = header.thumbnailUrl
-                            }
-                            description = page.description
-                            if (page.songs.isEmpty()) {
-                                UiState.Error(text(R.string.no_tracks_here))
-                            } else {
-                                more = page.continuation
-                                suggested = page.suggested.withArtwork(thumbnailUrl ?: artwork)
-                                library = page.library
-                                UiState.Success(page.songs.withArtwork(thumbnailUrl ?: artwork))
-                            }
-                        },
-                        onFailure = { UiState.Error(it.friendly()) },
-                    )
+                                description = page.description
+                                if (page.songs.isEmpty()) {
+                                    UiState.Error(text(R.string.no_tracks_here))
+                                } else {
+                                    more = page.continuation
+                                    suggested = page.suggested.withArtwork(thumbnailUrl ?: artwork)
+                                    library = page.library
+                                    UiState.Success(page.songs.withArtwork(thumbnailUrl ?: artwork))
+                                }
+                            },
+                            onFailure = { UiState.Error(it.friendly()) },
+                        ) ?: UiState.Error(text(R.string.no_tracks_here))
+                    }
                 }
             }
             // Update by id — the user may have pushed another page meanwhile.
