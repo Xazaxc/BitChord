@@ -3125,7 +3125,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     },
                     onFailure = { failure ->
                         if (oauthChannels.isNotEmpty()) {
-                            val fallbackPage = com.music.bitchord.data.innertube.InnertubeParser.SearchPage(
+                            val fallbackPage = YtMusicRepository.SearchPage(
                                 rows = oauthChannels.map { SearchResult.Browse(it) },
                                 continuation = null,
                             )
@@ -3641,7 +3641,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                     if (!token.isNullOrBlank()) {
                                         val uploadsId = "UU" + browseId.removePrefix("UC")
                                         com.music.bitchord.auth.YouTubeOAuthLibrary
-                                            .fetchPlaylistSongs(token, uploadsId, playlistTitleHint = name)
+                                            .fetchPlaylistSongs(token, uploadsId, playlistTitleHint = name.orEmpty())
                                             .getOrDefault(emptyList())
                                     } else emptyList()
                                 } else emptyList()

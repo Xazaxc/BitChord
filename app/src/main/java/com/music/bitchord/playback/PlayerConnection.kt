@@ -285,7 +285,7 @@ fun Song.toSongBundle(): Bundle = bundleOf(
     // `bundleOf` has no overload for a list of strings, so the two halves of
     // the credits go in afterwards.
 ).apply {
-    if (isExplicit != null) putBoolean("isExplicit", isExplicit)
+    isExplicit?.let { putBoolean("isExplicit", it) }
     putStringArrayList(ARTISTS_NAMES, ArrayList(artists.map { it.name }))
     putStringArrayList(ARTISTS_IDS, ArrayList(artists.map { it.browseId.orEmpty() }))
 }
@@ -958,7 +958,7 @@ fun Song.toMediaItem(): MediaItem {
                             EXTRA_SOURCE_HI_RES to sourceHiRes,
                         ).apply {
                             // Omit when null so MediaItem.toSong() does not coerce unknown to false.
-                            if (isExplicit != null) putBoolean(EXTRA_EXPLICIT, isExplicit)
+                            isExplicit?.let { putBoolean(EXTRA_EXPLICIT, it) }
                         },
                     )
                 }
