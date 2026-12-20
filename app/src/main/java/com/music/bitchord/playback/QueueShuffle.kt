@@ -319,10 +319,6 @@ object QueueShuffle {
 
     internal fun avoidIdentityShuffle(original: List<Int>, shuffled: List<Int>): List<Int> {
         if (original.size <= 1 || shuffled != original) return shuffled
-        repeat(4) {
-            val retry = original.shuffled()
-            if (retry != original) return retry
-        }
         return shuffled.drop(1) + shuffled.first()
     }
 
