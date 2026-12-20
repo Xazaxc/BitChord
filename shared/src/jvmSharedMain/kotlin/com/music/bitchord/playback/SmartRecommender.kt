@@ -140,6 +140,10 @@ object SmartRecommender {
         _signalVersion.value++
     }
 
+    fun bumpSignal() {
+        _signalVersion.value++
+    }
+
     fun recentPlayedSongs(): List<Song> = synchronized(sessionSignalsLock) {
         recentSeeds.toList().reversed()
     }

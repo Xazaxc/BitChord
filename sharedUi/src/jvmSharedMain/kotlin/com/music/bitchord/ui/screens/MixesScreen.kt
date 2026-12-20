@@ -109,14 +109,14 @@ fun MixesScreen(
             emptyList()
         } else {
             buildList {
-                if (sections.smart.isNotEmpty()) add("Smart Radio")
+                if (sections.smart.isNotEmpty()) add("Smart")
                 if (sections.stations.isNotEmpty()) add("Stations")
                 if (sections.yours.isNotEmpty()) add("Your Mixes")
                 sections.moods.forEach { add(it.name) }
             }
         }
     }
-    var selectedRadioTab by remember { mutableStateOf("Smart Radio") }
+    var selectedRadioTab by remember { mutableStateOf("Smart") }
     LaunchedEffect(filterTabs) {
         if (filterTabs.isNotEmpty() && selectedRadioTab !in filterTabs) {
             selectedRadioTab = filterTabs.first()
@@ -191,10 +191,9 @@ fun MixesScreen(
                                 }
                             }
                         }
-                        if (selectedRadioTab == "Smart Radio" && sections.smart.isNotEmpty()) {
+                        if (selectedRadioTab == "Smart" && sections.smart.isNotEmpty()) {
                             item(key = "smart") {
-                                FeatureCarousel(
-                                    title = "Daily Mixes & Smart Radio",
+                                SmartMixGrid(
                                     items = sections.smart,
                                     onItemClick = onItemClick,
                                     onItemLongPress = onItemLongPress,
@@ -237,6 +236,74 @@ fun MixesScreen(
  * The named mixes as square tiles, three across (six on a wide screen), the
  * way Apple Music opens with its stations.
  */
+@Composable
+private fun SmartMixGrid(
+    items: List<ShelfItem>,
+    onItemClick: (ShelfItem) -> Unit,
+    onItemLongPress: ((ShelfItem) -> Unit)?,
+) {
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = PAGE_GUTTER)
+            .padding(bottom = 18.dp),
+    ) {
+        val columns = if (maxWidth >= WIDE_GRID_WIDTH) 4 else 2
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            items.chunked(columns).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    row.forEach { item ->
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                                .longPressMenuClickable(
+                                    onClick = { onItemClick(item) },
+                                    onLongClick = onItemLongPress?.let { { it(item) } },
+                                )
+                                .padding(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .thumbnailBorder(RoundedCornerShape(14.dp)),
+                            ) {
+                                AsyncImage(
+                                    model = item.thumbnailUrl?.artworkAt(HEADER_ART_PX),
+                                    contentDescription = item.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                            if (item.subtitle.isNotBlank()) {
+                                Text(
+                                    text = item.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun StationGrid(
     items: List<ShelfItem>,

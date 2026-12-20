@@ -788,9 +788,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val hasCookie = Innertube.cookie?.let { AuthStore.hasApiSid(it) } == true
         if (!hasCookie) {
-            // Firebase + OAuth session without SAPISID cookie: keep the like locally & update recommendations.
+            // Firebase + OAuth session without SAPISID cookie: keep the like locally, sync Library & recommendations.
             libraryStale = true
-            if (status != LikeStatus.LIKE) dropFromLikedLists(videoId)
+            if (status == LikeStatus.LIKE) {
+                val song = findKnownSong(videoId)
+                if (song != null) {
+                    addLocallyLikedSong(song)
+                    addToLikedLists(song)
+                }
+            } else {
+                removeLocallyLikedSong(videoId)
+                dropFromLikedLists(videoId)
+            }
             return
         }
         viewModelScope.launch {
@@ -866,6 +875,47 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 page.copy(songs = UiState.Success(songs.filterNot { it.videoId == videoId }))
             }
+        }
+    }
+
+    private val localLikedSongs = mutableListOf<Song>()
+
+    private fun findKnownSong(videoId: String): Song? {
+        (_library.value as? UiState.Success)?.data?.likedSongs?.firstOrNull { it.videoId == videoId }?.let { return it }
+        (_history.value as? UiState.Success)?.data?.firstOrNull { it.videoId == videoId }?.let { return it }
+        com.music.bitchord.playback.SmartRecommender.recentPlayedSongs().firstOrNull { it.videoId == videoId }?.let { return it }
+        (_searchResults.value as? UiState.Success)?.data?.forEach { res ->
+            when (res) {
+                is SearchResult.TopTrack -> if (res.song.videoId == videoId) return res.song
+                is SearchResult.Track -> if (res.song.videoId == videoId) return res.song
+                is SearchResult.Browse -> Unit
+            }
+        }
+        return null
+    }
+
+    private fun addLocallyLikedSong(song: Song) {
+        localLikedSongs.removeAll { it.videoId == song.videoId }
+        localLikedSongs.add(0, song)
+    }
+
+    private fun removeLocallyLikedSong(videoId: String) {
+        localLikedSongs.removeAll { it.videoId == videoId }
+    }
+
+    private fun addToLikedLists(song: Song) {
+        val library = (_library.value as? UiState.Success)?.data
+        if (library != null && library.likedSongs.none { it.videoId == song.videoId }) {
+            _library.value = UiState.Success(
+                library.copy(
+                    likedSongs = listOf(song) + library.likedSongs,
+                    librarySongs = listOf(song) + library.librarySongs,
+                ),
+            )
+        } else if (library == null && _signedIn.value) {
+            _library.value = UiState.Success(
+                LibraryPage(likedSongs = listOf(song), librarySongs = listOf(song), shelves = emptyList()),
+            )
         }
     }
 
@@ -1880,11 +1930,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             when (feed) {
                 // A chip's feed refreshes on its own; the whole feed waits
                 // underneath, as it was, until the chip is left.
-                Feed.HOME -> _selectedHomeChip.value?.let { fetchHomeChip(it, identity, keepShown = true) }
-                    ?: refreshHome(identity)
+                Feed.HOME -> {
+                    com.music.bitchord.playback.SmartRecommender.bumpSignal()
+                    loadTopPicks(identity, rebuild = true)
+                    _selectedHomeChip.value?.let { fetchHomeChip(it, identity, keepShown = true) }
+                        ?: refreshHome(identity)
+                }
                 Feed.EXPLORE -> fetchExplore()
-                Feed.LIBRARY -> fetchLibrary(identity)
-                Feed.MIXES -> fetchMixes(identity)
+                Feed.LIBRARY -> {
+                    loadAccount()
+                    fetchLibrary(identity)
+                }
+                Feed.MIXES -> {
+                    com.music.bitchord.playback.SmartRecommender.bumpSignal()
+                    fetchMixes(identity)
+                }
             }
             _refreshing.value = _refreshing.value - feed
         }
@@ -2452,16 +2512,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 oauthResult.fold(
                     onSuccess = { page ->
-                        if (page.likedSongs.isNotEmpty()) {
-                            page.likedSongs.forEach { LikeState.set(it.videoId, LikeStatus.LIKE) }
-                            com.music.bitchord.playback.SmartRecommender.seedAccountTaste(page.likedSongs)
+                        val mergedLikes = (localLikedSongs + page.likedSongs).distinctBy { it.videoId }
+                        val mergedPage = page.copy(
+                            likedSongs = mergedLikes,
+                            librarySongs = (localLikedSongs + page.librarySongs).distinctBy { it.videoId },
+                        )
+                        if (mergedLikes.isNotEmpty()) {
+                            mergedLikes.forEach { LikeState.set(it.videoId, LikeStatus.LIKE) }
+                            com.music.bitchord.playback.SmartRecommender.seedAccountTaste(mergedLikes)
                             loadMixes()
                             loadTopPicks(identity, rebuild = true)
                         }
-                        if (page.isEmpty) UiState.Error(text(R.string.library_empty))
-                        else UiState.Success(page)
+                        if (mergedPage.isEmpty) UiState.Error(text(R.string.library_empty))
+                        else UiState.Success(mergedPage)
                     },
-                    onFailure = { UiState.Error(it.friendly()) },
+                    onFailure = {
+                        if (localLikedSongs.isNotEmpty()) {
+                            UiState.Success(LibraryPage(likedSongs = localLikedSongs.toList(), librarySongs = localLikedSongs.toList(), shelves = emptyList()))
+                        } else {
+                            UiState.Error(it.friendly())
+                        }
+                    },
                 )
             } else {
                 innertubeResult?.fold(

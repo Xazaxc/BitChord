@@ -4474,12 +4474,7 @@ private fun BitChordApp(
                                 // profile off its album pages too.
                                 if (!isReleaseDetail) TopBarAccountButton(
                                     account = account,
-                                    onClick = {
-                                        if (signedIn) {
-                                            viewModel.loadChannels()
-                                            showAccountSelector = true
-                                        } else navigator.push(AppRoute.Settings)
-                                    },
+                                    onClick = { navigator.push(AppRoute.Settings) },
                                     onSwipeProfile = { forward -> viewModel.stepProfile(forward) },
                                 )
                             }

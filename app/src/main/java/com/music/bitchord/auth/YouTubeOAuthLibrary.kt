@@ -155,20 +155,22 @@ object YouTubeOAuthLibrary {
         title: String,
         channelTitle: String,
     ): Boolean {
-        // YouTube Data API v3 categoryId "10" is Music.
+        // YouTube Data API v3 categoryId "10" is strictly Music.
         if (categoryId == "10") return true
-        if (topics.any { it.contains("Music", ignoreCase = true) || it.contains("Podcast", ignoreCase = true) }) {
+        // Reject obvious non-music topics when categoryId != 10 (e.g. gaming, vlogs, tech, sports).
+        val nonMusicTopics = listOf("Video_game", "Gaming", "Vlog", "Entertainment", "Film", "Sports", "Technology", "Television", "Comedy", "Lifestyle", "Food", "Tourism")
+        if (topics.any { t -> nonMusicTopics.any { bad -> t.contains(bad, ignoreCase = true) } }) {
+            return false
+        }
+        val musicOrPodcastTopics = listOf("wikipedia.org/wiki/Music", "wikipedia.org/wiki/Song", "wikipedia.org/wiki/Album", "wikipedia.org/wiki/Musician", "wikipedia.org/wiki/Pop_music", "wikipedia.org/wiki/Hip_hop", "wikipedia.org/wiki/Rock_music", "wikipedia.org/wiki/Electronic_music", "Podcast")
+        if (topics.any { t -> musicOrPodcastTopics.any { ok -> t.contains(ok, ignoreCase = true) } }) {
             return true
         }
         val combined = "$title $channelTitle".lowercase()
         return combined.contains("podcast") ||
             combined.contains("official audio") ||
             combined.contains("official music") ||
-            combined.contains("music video") ||
-            combined.contains(" - topic") ||
-            combined.contains("vevo") ||
-            combined.contains("lyrics") ||
-            combined.contains("lirik")
+            combined.contains(" - topic")
     }
 
     private fun isMusicOrPodcastChannel(title: String, description: String): Boolean {

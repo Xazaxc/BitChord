@@ -83,15 +83,15 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         mkdir -p release-apks
-        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit32-HP-universal.apk
-        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit32-HP-arm64.apk
-        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit32-TV-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit33-HP-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit33-HP-arm64.apk
+        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit33-TV-universal.apk
         for old in $(gh release view v1.11.1-custom --json assets -q '.assets[].name'); do
           case "$old" in
             *.apk) gh release delete-asset v1.11.1-custom "$old" --yes || true ;;
           esac
         done
         gh release edit v1.11.1-custom \
-          --title "BitChord v1.11.1 (Edit #32)" \
-          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Sinkronisasi otomatis taste akun saat login ke Home/Radio/TopPicks, auto-refresh rekomendasi live lewat SmartRecommender.signalVersion saat memutar/menyukai lagu, Radio tidak pernah kosong (gabungan SmartRecommender + YouTube), penghapusan rekomendasi regional (dangdut/Monsoon Melancholy), perbaikan tombol Like pada sesi Firebase, lokalisasi tombol 'Don't suggest artist', penghapusan Subscribed Channels yang tidak punya track, dan ping-pong Find Your Mood yang terus berjalan mulus setelah diklik. Untuk HP Android gunakan **BitChord-v1.11.1-Edit32-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit32-TV-universal.apk**."
+          --title "BitChord v1.11.1 (Edit #33)" \
+          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Ketuk foto profil langsung membuka Settings (tanpa popup Switch/Add/Manage), manajemen akun dipindah ke Settings -> Account & Integrations, penyaringan video musik YouTube OAuth lebih ketat (tolak gaming/vlog/entertainment), sinkronisasi Like Music langsung masuk ke Library, redesain grid 2-kolom tab 'Smart' di Radio, dan pull-to-refresh Home/Radio langsung menyegarkan TopPicks & SmartRecommender. Untuk HP Android gunakan **BitChord-v1.11.1-Edit33-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit33-TV-universal.apk**."
         gh release upload v1.11.1-custom release-apks/*.apk --clobber

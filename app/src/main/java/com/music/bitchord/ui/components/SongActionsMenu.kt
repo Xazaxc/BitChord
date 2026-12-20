@@ -398,15 +398,16 @@ fun SongActionsMenu(
         }
         if (song.artist.isNotBlank() && !song.isPodcast) {
             val ctx = LocalContext.current
+            val isId = remember { java.util.Locale.getDefault().language.equals("id", ignoreCase = true) }
             ActionRow(
                 icon = SfIcons.Warning,
-                label = stringResource(R.string.dont_suggest_artist, song.artist),
+                label = if (isId) "Jangan sarankan ${song.artist}" else "Don't suggest ${song.artist}",
                 accent = palette.accent,
             ) {
                 com.music.bitchord.playback.SmartRecommender.blockArtist(song.artist)
                 android.widget.Toast.makeText(
                     ctx,
-                    ctx.getString(R.string.artist_hidden_from_recs, song.artist),
+                    if (isId) "${song.artist} disembunyikan dari rekomendasi" else "${song.artist} hidden from recommendations",
                     android.widget.Toast.LENGTH_SHORT,
                 ).show()
             }

@@ -102,6 +102,13 @@ fun AccountAndScrobblingScreen(
                 FullWidthDivider()
                 SettingsRow(
                     icon = SfIcons.SwitchAccount,
+                    title = stringResource(R.string.add_account),
+                    subtitle = stringResource(R.string.switch_account),
+                    onClick = onSignIn,
+                )
+                RowDivider()
+                SettingsRow(
+                    icon = SfIcons.SwitchAccount,
                     title = stringResource(R.string.listen_as),
                     subtitle = channelName ?: stringResource(R.string.default_youtube_profile),
                     onClick = onSwitchChannel,
