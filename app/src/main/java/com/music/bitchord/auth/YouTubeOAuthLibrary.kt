@@ -647,6 +647,11 @@ object YouTubeOAuthLibrary {
             val body = Http.client.newCall(req).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
+                    // A valid Google account without a YouTube channel yet returns 404 channelNotFound
+                    // on mine=true endpoints. Treat it as an empty library instead of blocking sign-in.
+                    if (resp.code == 404 && text.contains("channelNotFound", ignoreCase = true)) {
+                        return JsonArray(collected)
+                    }
                     if (page == 0 && (throwOnFirstFailure != null || resp.code == 401 || resp.code == 403)) {
                         throwForYouTubeError(resp.code, text, throwOnFirstFailure ?: "YouTube API")
                     }
