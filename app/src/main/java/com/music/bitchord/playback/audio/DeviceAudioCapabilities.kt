@@ -66,18 +66,20 @@ object DeviceAudioCapabilities {
         val audioManager = app.getSystemService(AudioManager::class.java)
         val devices = runCatching {
             audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
-        }.getOrDefault(emptyArray()).filter { it.isSink }
+        }.getOrDefault(emptyArray()).filter {
+            it.isSink && com.music.bitchord.playback.AudioRouting.kindOf(it.type) != null
+        }
 
         val vendorEffects = detectVendorEffects()
         val hasDolbyEffect = vendorEffects.any { it.contains("Dolby", ignoreCase = true) }
         val hasDtsEffect = vendorEffects.any { it.contains("DTS", ignoreCase = true) }
 
         val supportsDolbyDecoder = runCatching { DeviceCodecs.playsDolbyAtmos }.getOrDefault(false)
+        // Only true Atmos / TrueHD passthrough encodings (plain E_AC3 is 5.1 DD+, not Atmos).
         val supportsPassthroughAtmos = devices.any { device ->
             device.encodings.any { enc ->
                 enc == AudioFormat.ENCODING_E_AC3_JOC ||
-                    enc == AudioFormat.ENCODING_DOLBY_TRUEHD ||
-                    enc == AudioFormat.ENCODING_E_AC3
+                    enc == AudioFormat.ENCODING_DOLBY_TRUEHD
             }
         }
         val supportsDts = hasDtsEffect || detectDtsSupport(devices)
@@ -131,7 +133,7 @@ object DeviceAudioCapabilities {
             maxBitDepthLabel = maxBitDepthLabel,
             vendorEffects = vendorEffects,
         ).also { _profile.value = it }
-    }.getOrDefault(CapabilityProfile())
+    }.getOrElse { CapabilityProfile(deviceModel = buildDeviceModel()) }
 
     fun applyOptimalProfile(context: Context): CapabilityProfile {
         val app = context.applicationContext

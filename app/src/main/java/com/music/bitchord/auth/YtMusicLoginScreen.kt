@@ -141,21 +141,25 @@ fun YtMusicLoginScreen(
         contract = ActivityResultContracts.StartIntentSenderForResult(),
     ) { res ->
         val delegate = firebaseDelegate ?: return@rememberLauncherForActivityResult
-        if (res.resultCode == Activity.RESULT_OK) {
-            val token = delegate.extractYouTubeTokenFromIntent(context, res.data)
-            if (token != null) {
-                authStore.youtubeOAuthToken = token
-                oauthStatus = "Akses YouTube Music OAuth aktif"
+            val consentToken = delegate.extractYouTubeTokenFromIntent(context, res.data)
+            if (consentToken != null) {
+                val acc = firebaseAccount ?: delegate.currentAccount()
+                firebaseAccount = acc
+                authStore.youtubeOAuthToken = consentToken
+                oauthStatus = "Akses YouTube Data API v3 aktif"
+                firebaseError = null
                 scope.launch {
-                    YouTubeOAuthLibrary.fetchSummary(token)
-                        .onSuccess { librarySummary = it }
+                    val summary = YouTubeOAuthLibrary.fetchSummary(consentToken)
+                    summary.onSuccess { librarySummary = it }
                         .onFailure { firebaseError = it.localizedMessage }
-                    firebaseAccount?.let { acc ->
-                        currentOnFirebaseSignedIn(acc.uid, acc.email, acc.displayName, token)
+                    if (summary.isSuccess && acc != null) {
+                        currentOnFirebaseSignedIn(acc.uid, acc.email, acc.displayName, consentToken)
                     }
                 }
+            } else {
+                firebaseError = delegate.extractYouTubeErrorFromIntent(context, res.data)
+                    ?: "Izin YouTube tidak diterima — coba lagi atau gunakan Login Web."
             }
-        }
     }
 
     // Silently restore an already-authorized Firebase Google account only when no account is signed in yet
@@ -183,7 +187,7 @@ fun YtMusicLoginScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        if (mode == WebSessionMode.SIGN_IN && firebaseDelegate != null) {
+        if (mode == WebSessionMode.SIGN_IN && firebaseDelegate != null && !showWebView) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -258,28 +262,24 @@ fun YtMusicLoginScreen(
                                                     when (val yt = firebaseDelegate.authorizeYouTube(context, result.account.email)) {
                                                         is YouTubeOAuthOutcome.Granted -> {
                                                             authStore.youtubeOAuthToken = yt.accessToken
-                                                            oauthStatus = "Akses YouTube Music OAuth aktif"
-                                                            YouTubeOAuthLibrary.fetchSummary(yt.accessToken)
-                                                                .onSuccess { librarySummary = it }
+                                                            oauthStatus = "Akses YouTube Data API v3 aktif"
+                                                            val summary = YouTubeOAuthLibrary.fetchSummary(yt.accessToken)
+                                                            summary.onSuccess { librarySummary = it }
                                                                 .onFailure { firebaseError = it.localizedMessage }
-                                                            currentOnFirebaseSignedIn(
-                                                                result.account.uid,
-                                                                result.account.email,
-                                                                result.account.displayName,
-                                                                yt.accessToken,
-                                                            )
+                                                            if (summary.isSuccess) {
+                                                                currentOnFirebaseSignedIn(
+                                                                    result.account.uid,
+                                                                    result.account.email,
+                                                                    result.account.displayName,
+                                                                    yt.accessToken,
+                                                                )
+                                                            }
                                                         }
                                                         is YouTubeOAuthOutcome.NeedsConsent -> {
                                                             consentLauncher.launch(IntentSenderRequest.Builder(yt.intentSender).build())
                                                         }
                                                         is YouTubeOAuthOutcome.Error -> {
                                                             firebaseError = yt.message
-                                                            currentOnFirebaseSignedIn(
-                                                                result.account.uid,
-                                                                result.account.email,
-                                                                result.account.displayName,
-                                                                authStore.youtubeOAuthToken,
-                                                            )
                                                         }
                                                     }
                                                 }
@@ -314,7 +314,7 @@ fun YtMusicLoginScreen(
                             ),
                         )
                     }
-                    if (firebaseAccount != null && authStore.youtubeOAuthToken.isNullOrBlank()) {
+                    if (firebaseAccount != null && (authStore.youtubeOAuthToken.isNullOrBlank() || firebaseError != null)) {
                         val secondaryShape = RoundedCornerShape(24.dp)
                         Box(
                             contentAlignment = Alignment.Center,
@@ -324,35 +324,42 @@ fun YtMusicLoginScreen(
                                 .clip(secondaryShape)
                                 .background(BannerButtonFillColor)
                                 .border(1.dp, BannerButtonBorderColor, secondaryShape)
-                                .clickable(role = Role.Button) {
+                                .clickable(enabled = !verifyingGoogle, role = Role.Button) {
+                                    if (verifyingGoogle) return@clickable
+                                    firebaseError = null
+                                    verifyingGoogle = true
                                     scope.launch {
-                                        when (val yt = firebaseDelegate.authorizeYouTube(context, firebaseAccount?.email)) {
-                                            is YouTubeOAuthOutcome.Granted -> {
-                                                authStore.youtubeOAuthToken = yt.accessToken
-                                                oauthStatus = "Akses YouTube Music OAuth aktif"
-                                                YouTubeOAuthLibrary.fetchSummary(yt.accessToken)
-                                                    .onSuccess { librarySummary = it }
-                                                    .onFailure { firebaseError = it.localizedMessage }
-                                                firebaseAccount?.let { acc ->
-                                                    currentOnFirebaseSignedIn(acc.uid, acc.email, acc.displayName, yt.accessToken)
+                                        try {
+                                            val acc = firebaseAccount ?: firebaseDelegate.currentAccount()
+                                            when (val yt = firebaseDelegate.authorizeYouTube(context, acc?.email)) {
+                                                is YouTubeOAuthOutcome.Granted -> {
+                                                    authStore.youtubeOAuthToken = yt.accessToken
+                                                    oauthStatus = "Akses YouTube Data API v3 aktif"
+                                                    val summary = YouTubeOAuthLibrary.fetchSummary(yt.accessToken)
+                                                    summary.onSuccess { librarySummary = it }
+                                                        .onFailure { firebaseError = it.localizedMessage }
+                                                    if (summary.isSuccess && acc != null) {
+                                                        currentOnFirebaseSignedIn(acc.uid, acc.email, acc.displayName, yt.accessToken)
+                                                    }
+                                                }
+                                                is YouTubeOAuthOutcome.NeedsConsent -> {
+                                                    consentLauncher.launch(IntentSenderRequest.Builder(yt.intentSender).build())
+                                                }
+                                                is YouTubeOAuthOutcome.Error -> {
+                                                    firebaseError = yt.message
                                                 }
                                             }
-                                            is YouTubeOAuthOutcome.NeedsConsent -> {
-                                                consentLauncher.launch(IntentSenderRequest.Builder(yt.intentSender).build())
-                                            }
-                                            is YouTubeOAuthOutcome.Error -> {
-                                                firebaseError = yt.message
-                                                firebaseAccount?.let { acc ->
-                                                    currentOnFirebaseSignedIn(acc.uid, acc.email, acc.displayName, authStore.youtubeOAuthToken)
-                                                }
-                                            }
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } finally {
+                                            verifyingGoogle = false
                                         }
                                     }
                                 }
                                 .padding(horizontal = 16.dp, vertical = 10.dp),
                         ) {
                             BasicText(
-                                text = "Lanjutkan & Sinkronkan Akun",
+                                text = "Sinkronkan Ulang YouTube API v3",
                                 style = TextStyle(
                                     color = BannerTitleColor,
                                     fontSize = 13.sp,
@@ -360,6 +367,27 @@ fun YtMusicLoginScreen(
                                 ),
                             )
                         }
+                    }
+                    // Always offer WebView sign-in fallback so devices with older/restricted
+                    // Play Services or Credential Manager are never locked out.
+                    val webShape = RoundedCornerShape(24.dp)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 42.dp)
+                            .clip(webShape)
+                            .clickable(role = Role.Button) { showWebView = true }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        BasicText(
+                            text = "Gunakan Login Web (Alternatif untuk HP Tertentu)",
+                            style = TextStyle(
+                                color = BannerSubtitleColor,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        )
                     }
                 }
             }

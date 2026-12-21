@@ -276,9 +276,33 @@ object YouTubeOAuthLibrary {
         }
     }
 
+    class UnauthorizedException(message: String) : IllegalStateException(message)
     class InsufficientScopeException(message: String) : IllegalStateException(message)
+    class ApiDisabledException(message: String) : IllegalStateException(message)
+    class QuotaExceededException(message: String) : IllegalStateException(message)
 
     private val subscriptionIds = ConcurrentHashMap<String, String>()
+
+    private fun throwForYouTubeError(code: Int, body: String, fallback: String): Nothing {
+        val reason = runCatching {
+            val errObj = json.parseToJsonElement(body).jsonObject["error"]?.jsonObject
+            errObj?.get("errors")?.jsonArray?.firstOrNull()?.jsonObject?.get("reason")?.jsonPrimitive?.content
+                ?: errObj?.get("status")?.jsonPrimitive?.content
+        }.getOrNull().orEmpty()
+        when {
+            code == 401 -> throw UnauthorizedException("Sesi YouTube kedaluwarsa (401) — sedang menyegarkan token")
+            code == 403 && (
+                reason.contains("insufficientPermissions", true) ||
+                    reason.contains("ACCESS_TOKEN_SCOPE_INSUFFICIENT", true) ||
+                    body.contains("insufficient authentication scopes", true)
+                ) -> throw InsufficientScopeException("Izin kelola akun YouTube diperlukan")
+            code == 403 && (reason.contains("accessNotConfigured", true) || reason.contains("serviceDisabled", true)) ->
+                throw ApiDisabledException("YouTube Data API v3 belum aktif di Google Cloud Console")
+            code == 403 && (reason.contains("quotaExceeded", true) || reason.contains("dailyLimitExceeded", true)) ->
+                throw QuotaExceededException("Kuota YouTube Data API v3 sedang penuh (403)")
+            else -> error("$fallback ($code${if (reason.isNotBlank()) ": $reason" else ""})")
+        }
+    }
 
     /**
      * Checks whether the signed-in Google account subscribes to [channelId] on YouTube
@@ -294,10 +318,7 @@ object YouTubeOAuthLibrary {
                 val body = Http.client.newCall(req).execute().use { resp ->
                     val text = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
-                        if (isInsufficientScope(resp.code, text)) {
-                            throw InsufficientScopeException("Izin YouTube diperlukan untuk menyinkronkan subscribe")
-                        }
-                        error("YouTube Subscription API (${resp.code})")
+                        throwForYouTubeError(resp.code, text, "YouTube Subscription API")
                     }
                     text
                 }
@@ -320,7 +341,14 @@ object YouTubeOAuthLibrary {
     suspend fun subscribe(accessToken: String, channelId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val payload = """{"snippet":{"resourceId":{"kind":"youtube#channel","channelId":"$channelId"}}}"""
+                val payload = kotlinx.serialization.json.buildJsonObject {
+                    put("snippet", kotlinx.serialization.json.buildJsonObject {
+                        put("resourceId", kotlinx.serialization.json.buildJsonObject {
+                            put("kind", kotlinx.serialization.json.JsonPrimitive("youtube#channel"))
+                            put("channelId", kotlinx.serialization.json.JsonPrimitive(channelId))
+                        })
+                    })
+                }.toString()
                 val req = Request.Builder()
                     .url("https://www.googleapis.com/youtube/v3/subscriptions?part=snippet")
                     .header("Authorization", "Bearer $accessToken")
@@ -329,14 +357,10 @@ object YouTubeOAuthLibrary {
                 val body = Http.client.newCall(req).execute().use { resp ->
                     val text = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
-                        if (isInsufficientScope(resp.code, text)) {
-                            throw InsufficientScopeException("Izin kelola akun YouTube diperlukan untuk subscribe")
-                        }
-                        // Treat already-subscribed conflict as success and refresh id lazily.
                         if (resp.code == 400 && text.contains("subscriptionDuplicate", ignoreCase = true)) {
                             return@runCatching
                         }
-                        error("Gagal subscribe (${resp.code})")
+                        throwForYouTubeError(resp.code, text, "Gagal subscribe")
                     }
                     text
                 }
@@ -366,10 +390,7 @@ object YouTubeOAuthLibrary {
                 Http.client.newCall(req).execute().use { resp ->
                     val text = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful && resp.code != 404) {
-                        if (isInsufficientScope(resp.code, text)) {
-                            throw InsufficientScopeException("Izin kelola akun YouTube diperlukan untuk unsubscribe")
-                        }
-                        error("Gagal unsubscribe (${resp.code})")
+                        throwForYouTubeError(resp.code, text, "Gagal unsubscribe")
                     }
                 }
                 subscriptionIds.remove(channelId)
@@ -379,13 +400,6 @@ object YouTubeOAuthLibrary {
     fun clearCachedSubscriptions() {
         subscriptionIds.clear()
     }
-
-    private fun isInsufficientScope(code: Int, body: String): Boolean =
-        code == 403 && (
-            body.contains("insufficientPermissions", ignoreCase = true) ||
-                body.contains("ACCESS_TOKEN_SCOPE_INSUFFICIENT", ignoreCase = true) ||
-                body.contains("insufficient authentication scopes", ignoreCase = true)
-            )
 
     /**
      * Searches YouTube channels by name (e.g. "NPR", "NPR Music", "KEXP", "The First Take")
@@ -472,7 +486,7 @@ object YouTubeOAuthLibrary {
             accessToken = accessToken,
             baseUrl = "https://www.googleapis.com/youtube/v3/playlists?part=snippet,contentDetails&mine=true&maxResults=50",
             maxPages = MAX_LIBRARY_PAGES,
-            throwOnFirstFailure = "YouTube API: aktifkan YouTube Data API v3 di Google Cloud Console",
+            throwOnFirstFailure = "YouTube API error",
         )
         return items.mapNotNull { el ->
             val obj = el.jsonObject
@@ -631,13 +645,14 @@ object YouTubeOAuthLibrary {
                 .header("Authorization", "Bearer $accessToken")
                 .build()
             val body = Http.client.newCall(req).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    if (page == 0 && throwOnFirstFailure != null) {
-                        error("$throwOnFirstFailure (${resp.code})")
+                    if (page == 0 && (throwOnFirstFailure != null || resp.code == 401 || resp.code == 403)) {
+                        throwForYouTubeError(resp.code, text, throwOnFirstFailure ?: "YouTube API")
                     }
                     return JsonArray(collected)
                 }
-                resp.body?.string().orEmpty()
+                text
             }
             val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: break
             root["items"]?.jsonArray?.let(collected::addAll)

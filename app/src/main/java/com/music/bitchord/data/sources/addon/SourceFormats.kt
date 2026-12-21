@@ -127,7 +127,12 @@ object SourceFormats {
 
         // Nothing readable was published. Ask the endpoints instead — this is
         // the pass that lets an addon with no manifest be added at all.
-        val probed = AddonClient(base).probeSearch()
+        val probeClient = AddonClient(base)
+        val probed = try {
+            probeClient.probeSearch()
+        } finally {
+            probeClient.release()
+        }
         if (probed.isSuccess) {
             TrackLog.d(TAG, "identify(${AddonClient.redact(base)}) — no manifest, but /search answered")
             return@withContext Result.success(
@@ -234,6 +239,7 @@ object SourceFormats {
             .build()
         Http.transportClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
+                if (response.code == 429) throw AddonUnavailable("This addon is rate limiting BitChord")
                 if (response.code >= 500) throw AddonUnavailable("HTTP ${response.code}")
                 throw AddonException("HTTP ${response.code}")
             }

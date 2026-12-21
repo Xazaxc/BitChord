@@ -49,6 +49,10 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
     }
 
     private val calls = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val backoffLock = Any()
+
+    @Volatile
+    private var manifestFailedUntilMs = 0L
 
     private val manifests = SharedCalls<AddonManifest>(MANIFEST_TTL_MS, calls, ::logReuse)
     private val searches = SharedCalls<AddonSearchResponse>(SEARCH_TTL_MS, calls, ::logReuse)
@@ -93,25 +97,33 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
      * the user is still looking at the URL they pasted, rather than the addon
      * being accepted and then silently returning nothing on every track.
      */
-    suspend fun manifest(): Result<AddonManifest> = manifests.get(
-        key = baseUrl,
-        describe = { "▶ addon manifest(${redact(baseUrl)})" },
-    ) {
-        fetch<AddonManifest>(manifestUrl(baseUrl)).mapCatching { manifest ->
-            if (manifest.id.isBlank()) {
-                throw AddonException("That URL answered, but not with an addon manifest")
+    suspend fun manifest(): Result<AddonManifest> {
+        val failedUntil = manifestFailedUntilMs
+        if (System.currentTimeMillis() < failedUntil) {
+            return Result.failure(AddonUnavailable("Manifest recently unavailable — backing off"))
+        }
+        return manifests.get(
+            key = baseUrl,
+            describe = { "▶ addon manifest(${redact(baseUrl)})" },
+        ) {
+            fetch<AddonManifest>(manifestUrl(baseUrl)).mapCatching { manifest ->
+                if (manifest.id.isBlank()) {
+                    throw AddonException("That URL answered, but not with an addon manifest")
+                }
+                if (!manifest.isPlayable) {
+                    val declared = manifest.resources.joinToString(", ")
+                    throw AddonException("This addon declares $declared — BitChord needs search")
+                }
+                if (manifest.requiresBitChordAuth) authRequired = true
+                manifestFailedUntilMs = 0L
+                manifest
+            }.recoverCatching { failure ->
+                manifestFailedUntilMs = System.currentTimeMillis() + 15_000L
+                // A manifest 404 is not "no such track", it is "no addon here" —
+                // the one place the miss/fault distinction below has to be undone.
+                if (failure is AddonNotFound) throw AddonException("No manifest at that URL")
+                throw failure
             }
-            if (!manifest.isPlayable) {
-                val declared = manifest.resources.joinToString(", ")
-                throw AddonException("This addon declares $declared — BitChord needs search")
-            }
-            if (manifest.requiresBitChordAuth) authRequired = true
-            manifest
-        }.recoverCatching { failure ->
-            // A manifest 404 is not "no such track", it is "no addon here" —
-            // the one place the miss/fault distinction below has to be undone.
-            if (failure is AddonNotFound) throw AddonException("No manifest at that URL")
-            throw failure
         }
     }
 
@@ -440,7 +452,10 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
                 continue
             }
             if (wait == RETRY_NOW) continue
-            quietUntilMs = System.currentTimeMillis() + wait
+            synchronized(backoffLock) {
+                val target = System.currentTimeMillis() + wait
+                if (target > quietUntilMs) quietUntilMs = target
+            }
             attempt++
         }
         @Suppress("UNREACHABLE_CODE")
@@ -472,9 +487,16 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
         runCatching { authHeaders(baseUrl, rejectedToken = null); Unit }
             .onFailure { if (it is CancellationException) throw it }
 
-    /** How long to wait after a 429, from the header when it sent one. */
+    /** How long to wait after a 429, from the numeric or HTTP-date header when present. */
     private fun retryAfterMs(header: String?, attempt: Int): Long {
-        val stated = header?.trim()?.toDoubleOrNull()?.times(1000)?.toLong()
+        val trimmed = header?.trim()
+        val stated = trimmed?.toDoubleOrNull()?.times(1000)?.toLong()
+            ?: trimmed?.let {
+                runCatching {
+                    java.time.ZonedDateTime.parse(it, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME)
+                        .toInstant().toEpochMilli() - System.currentTimeMillis()
+                }.getOrNull()
+            }
         return (stated ?: (BACKOFF_BASE_MS shl attempt)).coerceIn(BACKOFF_BASE_MS, BACKOFF_CAP_MS)
     }
 
@@ -492,7 +514,15 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
         searches.clear()
         streams.clear()
         quietUntilMs = 0L
+        manifestFailedUntilMs = 0L
         authRequired = false
+    }
+
+    /** Tears down the client's coroutine scope when this source is removed or replaced. */
+    fun release() {
+        clear()
+        calls.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
     }
 
     /**
@@ -552,16 +582,24 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
          * to `…/addon.json/search`.
          */
         fun normalizeBase(raw: String): String {
-            val trimmed = AddonUrlCodec.resolve(raw).trim().trimEnd('/')
-            val lastSegment = trimmed.substringAfterLast('/', "")
-            return if (lastSegment.endsWith(".json", ignoreCase = true) && trimmed.contains("://")) {
-                trimmed.dropLast(lastSegment.length).trimEnd('/')
+            val trimmed = AddonUrlCodec.resolve(raw).trim()
+            val clean = trimmed.substringBefore('#').substringBefore('?').trimEnd('/')
+            val lastSegment = clean.substringAfterLast('/', "")
+            return if (lastSegment.endsWith(".json", ignoreCase = true) && clean.contains("://")) {
+                clean.dropLast(lastSegment.length).trimEnd('/')
             } else {
-                trimmed
+                clean
             }
         }
 
-        fun manifestUrl(base: String): String = "$base$MANIFEST_SUFFIX"
+        fun manifestUrl(base: String): String {
+            val parsed = base.toHttpUrlOrNull()
+            return if (parsed != null) {
+                parsed.newBuilder().addPathSegment("manifest.json").build().toString()
+            } else {
+                "$base$MANIFEST_SUFFIX"
+            }
+        }
 
         /**
          * An addon URL with its path hidden, for logging.
@@ -606,8 +644,8 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
         /** [body]'s "send again now": an auth handshake, not back-pressure. */
         private const val RETRY_NOW = -1L
 
-        /** The `error="..."` parameter of a `WWW-Authenticate: BitChord` challenge. */
-        private val AUTH_ERROR = Regex("""error="([^"]*)"""")
+        /** The `error=...` parameter of a `WWW-Authenticate: BitChord` challenge. */
+        private val AUTH_ERROR = Regex("""error\s*=\s*["']?([^"',;\s]+)["']?""", RegexOption.IGNORE_CASE)
         private const val BACKOFF_BASE_MS = 500L
         private const val BACKOFF_CAP_MS = 8_000L
 

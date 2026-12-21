@@ -214,8 +214,10 @@ object AudioOutputStatus {
         bluetoothTelemetry: BluetoothTelemetry? = null,
         systemMixerRateHz: Int? = null,
     ) {
-        val device = preferred ?: manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            .firstOrNull { it.isSink }
+        val device = preferred ?: AudioRouting.activeOf(
+            manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS),
+            chosenId = null,
+        )
         val isUsbDevice = device?.type in setOf(
             AudioDeviceInfo.TYPE_USB_DEVICE,
             AudioDeviceInfo.TYPE_USB_HEADSET,

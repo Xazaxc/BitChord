@@ -200,6 +200,7 @@ data class AddonTrack(
      */
     @SerialName("audioMode") val audioMode: String? = null,
     @SerialName("audioModes") val audioModes: List<String> = emptyList(),
+    @SerialName("atmos") val atmos: Boolean? = null,
     /** Some addons state it outright instead of, or as well as, in [audioModes]. */
     @SerialName("atmos") val atmos: Boolean? = null,
     /**
@@ -299,6 +300,7 @@ data class AddonStream(
     @SerialName("bitrate") val bitrate: Double? = null,
     @SerialName("audioMode") val audioMode: String? = null,
     @SerialName("audioModes") val audioModes: List<String> = emptyList(),
+    @SerialName("atmos") val atmos: Boolean? = null,
     /**
      * Why there is no [url], when the addon bothered to say.
      *
@@ -388,7 +390,7 @@ data class AddonStream(
                 ?: mediaType?.ifBlank { null }
                 ?: format.ifBlank { null }
                 ?: return null
-            return when (stated.lowercase()) {
+            return when (stated.substringBefore(';').trim().lowercase()) {
                 "hls", "m3u8", "application/x-mpegurl", "application/vnd.apple.mpegurl" -> HLS
                 "dash", "mpd", "application/dash+xml" -> DASH
                 else -> null
@@ -433,7 +435,7 @@ data class AddonStream(
 
     /** Whether the addon says this is the immersive mix rather than a stereo one. */
     val isDolbyAtmos: Boolean
-        get() = ATMOS_HINT.containsMatchIn(
+        get() = atmos == true || ATMOS_HINT.containsMatchIn(
             "$qualityText ${audioMode.orEmpty()} ${audioModes.joinToString(" ")} ${statedCodec.orEmpty()}",
         )
 

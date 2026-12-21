@@ -159,31 +159,23 @@ fun SourcesScreen(
                 "${it.proxy.username}@${it.proxy.password.isNotEmpty()}"
         } + "@${losslessOutput.capable}"
     LaunchedEffect(probeKey) {
-        configs.filter { it.kind.needsServer && it.isComplete && !it.awaitsLosslessOutput }.forEach { config ->
-            val source = SourceRegistry.instance(config.id) ?: return@forEach
-            health[config.id] = withContext(Dispatchers.IO) {
-                runCatching { source.health() }
-                    .getOrElse { SourceHealth.Unreachable(it.message ?: "Failed") }
-            }
-            // An addon names itself, so the row takes that name rather than a
-            // hostname — and rather than a field asking the user to make one up.
-            //
-            // Written here, off the probe that has just fetched the manifest
-            // anyway, because this is the one place that both talks to every
-            // configured source and is allowed to change what is stored. It
-            // settles after one pass: the next probe finds the label already
-            // equal and writes nothing, so there is no loop between this and
-            // the [configs] it is reading. A rename on the addon's side is
-            // picked up the next time this screen is opened.
-            if (source is AddonSource) {
-                val named = withContext(Dispatchers.IO) { runCatching { source.manifestName() }.getOrNull() }
-                if (named != null && named != config.label) {
-                    // Off the stored config, not the one this pass started with:
-                    // the probe above may have just refreshed it, and the user
-                    // may have picked a quality in the meantime.
-                    SourceRegistry.config(config.id)?.let { SourceRegistry.update(it.copy(label = named)) }
+        val probeTargets = configs.filter { it.kind.needsServer && it.isComplete && !it.awaitsLosslessOutput }
+        kotlinx.coroutines.coroutineScope {
+            probeTargets.map { config ->
+                kotlinx.coroutines.async {
+                    val source = SourceRegistry.instance(config.id) ?: return@async
+                    health[config.id] = withContext(Dispatchers.IO) {
+                        runCatching { source.health() }
+                            .getOrElse { SourceHealth.Unreachable(it.message ?: "Failed") }
+                    }
+                    if (source is AddonSource) {
+                        val named = withContext(Dispatchers.IO) { runCatching { source.manifestName() }.getOrNull() }
+                        if (named != null && named != config.label) {
+                            SourceRegistry.config(config.id)?.let { SourceRegistry.update(it.copy(label = named)) }
+                        }
+                    }
                 }
-            }
+            }.forEach { it.await() }
         }
     }
 

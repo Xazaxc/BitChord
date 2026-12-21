@@ -83,15 +83,15 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         mkdir -p release-apks
-        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit44-HP-universal.apk
-        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit44-HP-arm64.apk
-        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit44-TV-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit45-HP-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit45-HP-arm64.apk
+        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit45-TV-universal.apk
         for old in $(gh release view v1.11.1-custom --json assets -q '.assets[].name'); do
           case "$old" in
             *.apk) gh release delete-asset v1.11.1-custom "$old" --yes || true ;;
           esac
         done
         gh release edit v1.11.1-custom \
-          --title "BitChord v1.11.1 (Edit #44)" \
-          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Perbaikan Edit #44: (1) Find Your Mood kembali hidup dengan efek animasi dual-row ping-pong berlawanan arah (portrait & landscape), kapsul gradasi MoodCompactTile + emblem beranimasi & efek tekan scale; (2) Pencarian nama channel YouTube (seperti NPR / NPR Music / KEXP / The First Take) kini muncul sebagai kartu channel yang bisa dibuka (termasuk fallback playlist uploads UU... bila kosong di YT Music) dan langsung bisa di-subscribe; (3) Fix pemutaran video di HP & konversi Lagu -> Video dari hasil Search (fix crash NPE ConcurrentHashMap di videoVersionCache, fix isExplicit null->false yang menolak MV explicit, tambah fallback bestVideoForAudio, tab Videos tidak lagi menjatuhkan row tanpa musicVideoType, serta keep MusicOnlyPlayback di swapCurrentToVersion). Untuk HP Android gunakan **BitChord-v1.11.1-Edit44-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit44-TV-universal.apk**."
+          --title "BitChord v1.11.1 (Edit #45)" \
+          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Perbaikan Edit #45: (1) Login Google & YouTube Data API v3 lintas HP (keep default_web_client_id dari resource shrinking, ladder Credential Manager GetSignInWithGoogleOption -> GetGoogleIdOption, fallback Login Web terbuka, pisahkan scope youtube dari drive.appdata, cek grantedScopes, fallback youtube.readonly + retry tanpa email account, clearYouTubeToken sebelum refresh, error API akurat alih-alih selalu 'aktifkan API v3', fix switchAccount/selectProfile/signOut/onFirebaseSession); (2) Deteksi perangkat audio akurat (filter non-music sinks, bedakan E_AC3_JOC Atmos vs E_AC3 5.1, buildDeviceModel, bitmask direct playback di DirectAudioProbe, activeOf di AudioOutputStatus); (3) Stabilitas & parsing Addon (SharedCalls tidak cache gagal, negative TTL manifest, URL normalizeBase/manifestUrl aman query, backoff 429 monotonik + HTTP-date Retry-After, cancel scope release(), SourceFormats 429 retry-safe, sinkronisasi SourceRegistry, MIME transport strip ';', atmos di AddonStream, AddonUrlCodec c= param, probe paralel di SourcesScreen, timeout Search addon 25s). Untuk HP Android gunakan **BitChord-v1.11.1-Edit45-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit45-TV-universal.apk**."
         gh release upload v1.11.1-custom release-apks/*.apk --clobber

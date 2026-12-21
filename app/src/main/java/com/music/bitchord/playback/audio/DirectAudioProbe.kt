@@ -113,14 +113,17 @@ object DirectAudioProbe {
         } catch (_: Throwable) {
         }
 
-        // 2. Query exact support for Float32, PCM24, and PCM16
+        // 2. Query exact support for Float32, PCM24, and PCM16 using explicit direct-bit flags
+        val directMask = AudioManager.DIRECT_PLAYBACK_BITSTREAM_SUPPORTED or
+            AudioManager.DIRECT_PLAYBACK_OFFLOAD_SUPPORTED or
+            AudioManager.DIRECT_PLAYBACK_OFFLOAD_GAPLESS_SUPPORTED
         val floatFormat = AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
             .setSampleRate(sampleRateHz)
             .setChannelMask(channelMask)
             .build()
         val floatSupport = AudioManager.getDirectPlaybackSupport(floatFormat, attributes)
-        val supportsFloatDirect = (floatSupport != AudioManager.DIRECT_PLAYBACK_NOT_SUPPORTED)
+        val supportsFloatDirect = (floatSupport and directMask) != 0
 
         val pcm24Format = AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_24BIT_PACKED)
@@ -128,7 +131,7 @@ object DirectAudioProbe {
             .setChannelMask(channelMask)
             .build()
         val pcm24Support = AudioManager.getDirectPlaybackSupport(pcm24Format, attributes)
-        val supportsPcm24Direct = (pcm24Support != AudioManager.DIRECT_PLAYBACK_NOT_SUPPORTED)
+        val supportsPcm24Direct = (pcm24Support and directMask) != 0
 
         val pcm16Format = AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -136,7 +139,7 @@ object DirectAudioProbe {
             .setChannelMask(channelMask)
             .build()
         val pcm16Support = AudioManager.getDirectPlaybackSupport(pcm16Format, attributes)
-        val supportsPcm16Direct = (pcm16Support != AudioManager.DIRECT_PLAYBACK_NOT_SUPPORTED)
+        val supportsPcm16Direct = (pcm16Support and directMask) != 0
 
         val anyDirect = supportsFloatDirect || supportsPcm24Direct || supportsPcm16Direct
         val anyOffload = (floatSupport and AudioManager.DIRECT_PLAYBACK_OFFLOAD_SUPPORTED) != 0 ||

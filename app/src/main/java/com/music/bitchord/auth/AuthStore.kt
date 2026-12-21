@@ -137,16 +137,34 @@ class AuthStore(context: Context) {
         }.apply()
 
     var youtubeOAuthToken: String?
-        get() = prefs.getString(KEY_YT_OAUTH_TOKEN, null)
+        get() {
+            val owner = prefs.getString(KEY_YT_OAUTH_EMAIL, null)
+            val current = firebaseEmail
+            if (!owner.isNullOrBlank() && !current.isNullOrBlank() && !owner.equals(current, ignoreCase = true)) {
+                return null
+            }
+            return prefs.getString(KEY_YT_OAUTH_TOKEN, null)
+        }
         set(value) = prefs.edit().apply {
-            if (value.isNullOrBlank()) remove(KEY_YT_OAUTH_TOKEN) else putString(KEY_YT_OAUTH_TOKEN, value)
+            if (value.isNullOrBlank()) {
+                remove(KEY_YT_OAUTH_TOKEN)
+                remove(KEY_YT_OAUTH_EMAIL)
+            } else {
+                putString(KEY_YT_OAUTH_TOKEN, value)
+                firebaseEmail?.takeIf { it.isNotBlank() }?.let { putString(KEY_YT_OAUTH_EMAIL, it) }
+            }
         }.apply()
 
     fun setFirebaseGoogleAccount(uid: String?, email: String?, displayName: String?) {
+        val prevEmail = prefs.getString(KEY_FIREBASE_EMAIL, null)
         prefs.edit().apply {
             if (uid.isNullOrBlank()) remove(KEY_FIREBASE_UID) else putString(KEY_FIREBASE_UID, uid)
             if (email.isNullOrBlank()) remove(KEY_FIREBASE_EMAIL) else putString(KEY_FIREBASE_EMAIL, email)
             if (displayName.isNullOrBlank()) remove(KEY_FIREBASE_DISPLAY_NAME) else putString(KEY_FIREBASE_DISPLAY_NAME, displayName)
+            if (!email.isNullOrBlank() && !prevEmail.isNullOrBlank() && !prevEmail.equals(email, ignoreCase = true)) {
+                remove(KEY_YT_OAUTH_TOKEN)
+                remove(KEY_YT_OAUTH_EMAIL)
+            }
         }.apply()
     }
 
@@ -156,6 +174,7 @@ class AuthStore(context: Context) {
             .remove(KEY_FIREBASE_EMAIL)
             .remove(KEY_FIREBASE_DISPLAY_NAME)
             .remove(KEY_YT_OAUTH_TOKEN)
+            .remove(KEY_YT_OAUTH_EMAIL)
             .apply()
     }
 
@@ -337,6 +356,7 @@ class AuthStore(context: Context) {
         private const val KEY_FIREBASE_EMAIL = "firebase_google_email"
         private const val KEY_FIREBASE_DISPLAY_NAME = "firebase_google_display_name"
         private const val KEY_YT_OAUTH_TOKEN = "youtube_oauth_token"
+        private const val KEY_YT_OAUTH_EMAIL = "youtube_oauth_email"
         private const val SETTING_PREFIX = "setting."
     }
 }
@@ -366,7 +386,15 @@ interface FirebaseGoogleSignInDelegate {
     suspend fun signInWithGoogle(context: Context): FirebaseGoogleSignInResult
     suspend fun authorizeYouTube(context: Context, email: String?): YouTubeOAuthOutcome =
         YouTubeOAuthOutcome.Error("YouTube OAuth tidak tersedia")
+    suspend fun authorizeYouTube(
+        context: Context,
+        email: String?,
+        readOnlyOnly: Boolean,
+    ): YouTubeOAuthOutcome = authorizeYouTube(context, email)
+    suspend fun clearYouTubeToken(context: Context, token: String) {}
+    suspend fun signOutFirebase(context: Context) {}
     fun extractYouTubeTokenFromIntent(context: Context, data: android.content.Intent?): String? = null
+    fun extractYouTubeErrorFromIntent(context: Context, data: android.content.Intent?): String? = null
 }
 
 /**

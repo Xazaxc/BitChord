@@ -82,11 +82,17 @@ internal class SharedCalls<T>(
 
     suspend fun get(key: String, describe: () -> String, produce: suspend () -> Result<T>): Result<T> {
         val entry = lock.withLock {
-            val live = entries[key]?.takeIf { it.work.isActive || now() - it.startedAtMs < ttlMs }
+            val live = entries[key]?.takeIf { candidate ->
+                candidate.work.isActive || (
+                    now() - candidate.startedAtMs < ttlMs &&
+                        runCatching { candidate.work.getCompleted().isSuccess }.getOrDefault(false)
+                    )
+            }
             if (live != null) {
                 log(describe() + if (live.work.isActive) " — ALREADY RUNNING" else " — CACHE HIT")
                 live
             } else {
+                entries.remove(key)
                 if (entries.size >= MAX_ENTRIES) prune()
                 Pending(scope.async { produce() }, now()).also { entries[key] = it }
             }

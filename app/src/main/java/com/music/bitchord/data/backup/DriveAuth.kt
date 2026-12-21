@@ -110,17 +110,51 @@ object DriveAuth {
             override suspend fun authorizeYouTube(
                 context: Context,
                 email: String?,
-            ): com.music.bitchord.auth.YouTubeOAuthOutcome = runCatching {
-                when (val out = this@DriveAuth.authorizeYouTube(context, email)) {
+            ): com.music.bitchord.auth.YouTubeOAuthOutcome =
+                authorizeYouTube(context, email, readOnlyOnly = false)
+
+            override suspend fun authorizeYouTube(
+                context: Context,
+                email: String?,
+                readOnlyOnly: Boolean,
+            ): com.music.bitchord.auth.YouTubeOAuthOutcome = try {
+                when (val out = this@DriveAuth.authorizeYouTube(context, email, readOnlyOnly)) {
                     is Outcome.Granted -> com.music.bitchord.auth.YouTubeOAuthOutcome.Granted(out.accessToken)
                     is Outcome.NeedsConsent -> com.music.bitchord.auth.YouTubeOAuthOutcome.NeedsConsent(out.intent.intentSender)
                 }
-            }.getOrElse { e ->
-                com.music.bitchord.auth.YouTubeOAuthOutcome.Error(e.localizedMessage ?: "Gagal otorisasi YouTube")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                val apiEx = e as? com.google.android.gms.common.api.ApiException
+                val detail = if (apiEx != null) {
+                    "Otorisasi YouTube gagal (kode ${apiEx.statusCode}): ${apiEx.statusMessage ?: apiEx.localizedMessage.orEmpty()}"
+                } else {
+                    e.localizedMessage ?: "Gagal otorisasi YouTube"
+                }
+                Log.w(TAG, detail, e)
+                com.music.bitchord.auth.YouTubeOAuthOutcome.Error(detail)
+            }
+
+            override suspend fun clearYouTubeToken(context: Context, token: String) {
+                this@DriveAuth.clearToken(context, token)
+            }
+
+            override suspend fun signOutFirebase(context: Context) {
+                this@DriveAuth.signOutFirebase(context)
             }
 
             override fun extractYouTubeTokenFromIntent(context: Context, data: Intent?): String? =
                 runCatching { (fromIntent(context, data) as? Outcome.Granted)?.accessToken }.getOrNull()
+
+            override fun extractYouTubeErrorFromIntent(context: Context, data: Intent?): String? =
+                try {
+                    fromIntent(context, data)
+                    null
+                } catch (e: com.google.android.gms.common.api.ApiException) {
+                    "Otorisasi YouTube dibatalkan/gagal (kode ${e.statusCode})"
+                } catch (e: Exception) {
+                    e.localizedMessage
+                }
         }
     }
 
@@ -177,34 +211,65 @@ object DriveAuth {
     suspend fun signInWithGoogle(context: Context): SignInResult {
         val activity = context.findActivity()
             ?: return SignInResult.Error("Unable to launch Google Sign-In without an Activity context")
+        val gmsStatus = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context)
+        if (gmsStatus != ConnectionResult.SUCCESS && !GoogleApiAvailability.getInstance().isUserResolvableError(gmsStatus)) {
+            return SignInResult.Error("Google Play Services tidak tersedia di perangkat ini (kode $gmsStatus). Gunakan Login Web.")
+        }
         val clientId = resolveWebClientId(context)
             ?: return SignInResult.Error(
                 "Google Sign-In configuration missing: default_web_client_id not found (check app/google-services.json)"
             )
-        val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(signInOption)
+        val credentialManager = CredentialManager.create(context)
+        val primaryRequest = GetCredentialRequest.Builder()
+            .addCredentialOption(GetSignInWithGoogleOption.Builder(serverClientId = clientId).build())
             .build()
         return try {
-            val cred = CredentialManager.create(context).getCredential(activity, request).credential
-            if (cred is CustomCredential && cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val idToken = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                val account = signInFirebaseWithIdToken(idToken)
-                    ?: return SignInResult.Error("Firebase Authentication did not return a Google account email")
-                SignInResult.Success(account)
-            } else {
-                SignInResult.Error("Unexpected credential type returned by Credential Manager")
-            }
+            val cred = credentialManager.getCredential(activity, primaryRequest).credential
+            credentialToSignInResult(cred)
         } catch (e: GetCredentialCancellationException) {
             Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             SignInResult.Cancelled
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Google Sign-In failed", e)
-            SignInResult.Error(e.localizedMessage ?: "Google Sign-In failed", e)
+        } catch (primaryError: Exception) {
+            // OEM ROMs (older Android / MIUI / ColorOS / OriginOS) sometimes reject
+            // GetSignInWithGoogleOption while supporting standard GetGoogleIdOption.
+            Log.w(TAG, "Primary Google Sign-In failed, retrying GetGoogleIdOption: ${primaryError.message}")
+            try {
+                val fallbackOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setServerClientId(clientId)
+                    .setAutoSelectEnabled(false)
+                    .build()
+                val fallbackRequest = GetCredentialRequest.Builder()
+                    .addCredentialOption(fallbackOption)
+                    .build()
+                val cred = credentialManager.getCredential(activity, fallbackRequest).credential
+                credentialToSignInResult(cred)
+            } catch (e: GetCredentialCancellationException) {
+                SignInResult.Cancelled
+            } catch (e: CancellationException) {
+                throw e
+            } catch (fallbackError: Exception) {
+                Log.e(TAG, "Google Sign-In fallback failed", fallbackError)
+                SignInResult.Error(
+                    (fallbackError.localizedMessage ?: primaryError.localizedMessage ?: "Google Sign-In gagal") +
+                        " — coba Login Web.",
+                    fallbackError,
+                )
+            }
         }
     }
+
+    private suspend fun credentialToSignInResult(cred: androidx.credentials.Credential): SignInResult =
+        if (cred is CustomCredential && cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+            val idToken = GoogleIdTokenCredential.createFrom(cred.data).idToken
+            val account = signInFirebaseWithIdToken(idToken)
+                ?: return SignInResult.Error("Firebase Authentication tidak mengembalikan email akun Google")
+            SignInResult.Success(account)
+        } else {
+            SignInResult.Error("Tipe kredensial tidak didukung oleh Credential Manager")
+        }
 
     /**
      * Clears Jetpack Credential Manager state and signs out of Firebase Auth
@@ -242,17 +307,66 @@ object DriveAuth {
     }
 
     /**
-     * Native Google Play Services OAuth for `youtube` (read + subscribe/unsubscribe sync
-     * across YouTube and YouTube Music) + `drive.appdata` without opening any WebView
-     * or external browser.
+     * Native Google Play Services OAuth for YouTube Data API v3, decoupled from
+     * `drive.appdata` so Drive API status never blocks YouTube login. Falls back
+     * gracefully from `youtube` (read+write subscribe sync) to `youtube.readonly`
+     * on devices where the broader sensitive scope is refused, and retries with
+     * `account = null` when Play Services can't match the Firebase email directly.
      */
-    suspend fun authorizeYouTube(context: Context, account: String?): Outcome {
+    suspend fun authorizeYouTube(
+        context: Context,
+        account: String?,
+        readOnlyOnly: Boolean = false,
+    ): Outcome {
+        val preferredScope = if (readOnlyOnly) SCOPE_YOUTUBE_READONLY else SCOPE_YOUTUBE
+        val firstAttempt = runCatching {
+            requestYouTubeScope(context, preferredScope, account)
+        }
+        val firstOut = firstAttempt.getOrNull()
+        if (firstOut != null) return firstOut
+
+        val firstErr = firstAttempt.exceptionOrNull()
+        if (firstErr is CancellationException) throw firstErr
+
+        // Work profiles / multi-user ROMs can fail account matching on email alone.
+        if (account != null) {
+            val noAccountAttempt = runCatching {
+                requestYouTubeScope(context, preferredScope, null)
+            }
+            noAccountAttempt.getOrNull()?.let { return it }
+            if (noAccountAttempt.exceptionOrNull() is CancellationException) {
+                throw noAccountAttempt.exceptionOrNull()!!
+            }
+        }
+
+        // Fall back to read-only YouTube scope if full read+write scope is blocked on this device/account.
+        if (!readOnlyOnly) {
+            Log.w(TAG, "SCOPE_YOUTUBE failed (${firstErr?.message}), falling back to youtube.readonly")
+            return requestYouTubeScope(context, SCOPE_YOUTUBE_READONLY, account)
+        }
+        throw firstErr ?: IllegalStateException("Gagal otorisasi YouTube")
+    }
+
+    private suspend fun requestYouTubeScope(
+        context: Context,
+        scope: String,
+        account: String?,
+    ): Outcome {
         val request = AuthorizationRequest.builder()
-            .setRequestedScopes(listOf(Scope(SCOPE_YOUTUBE), Scope(SCOPE_APPDATA)))
+            .setRequestedScopes(listOf(Scope(scope)))
             .apply { if (account != null) setAccount(Account(account, ACCOUNT_TYPE)) }
             .build()
         val result = Identity.getAuthorizationClient(context).authorize(request).await()
-        return result.toOutcome()
+        val pending = result.pendingIntent
+        if (result.hasResolution() && pending != null) return Outcome.NeedsConsent(pending)
+        val token = result.accessToken ?: error("Google didn't return an access token")
+        val granted = result.grantedScopes
+        // Under granular Android consent, Play Services can return a token lacking YouTube scope.
+        if (granted.isNotEmpty() && granted.none { it == SCOPE_YOUTUBE || it == SCOPE_YOUTUBE_READONLY }) {
+            clearToken(context, token)
+            error("Izin YouTube Data API v3 tidak diberikan untuk akun ini")
+        }
+        return Outcome.Granted(token)
     }
 
     /** What the sheet returned, once the listener has been through it. */

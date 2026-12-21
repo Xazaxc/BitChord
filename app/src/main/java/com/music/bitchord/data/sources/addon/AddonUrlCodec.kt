@@ -55,9 +55,16 @@ object AddonUrlCodec {
         if (trimmed.startsWith("{")) return urlFromJson(trimmed)
         var working = trimmed
         if (working.startsWith("bitchord", ignoreCase = true) && working.contains("://")) {
-            // A share link may arrive as scheme#blob or scheme?c=blob.
-            working = working.substringAfter("://").substringAfterLast('#')
-            if (working.contains('?')) working = working.substringAfter('=')
+            // A share link may arrive as scheme#blob or scheme?a=1&c=blob#frag.
+            val afterScheme = working.substringAfter("://")
+            val query = afterScheme.substringAfter('?', "").substringBefore('#')
+            val cParam = query.split('&').firstOrNull { it.startsWith("c=", ignoreCase = true) }
+                ?.substringAfter('=')
+            working = when {
+                !cParam.isNullOrBlank() -> cParam
+                afterScheme.contains('#') -> afterScheme.substringAfterLast('#')
+                else -> afterScheme.substringBefore('?')
+            }
         }
         working = working.filterNot { it.isWhitespace() }
         if (working.isEmpty() || working.contains("://")) return null
@@ -70,7 +77,7 @@ object AddonUrlCodec {
         }.getOrNull()?.toString(Charsets.UTF_8)?.trim().orEmpty()
         if (decoded.isEmpty()) return null
         if (decoded.startsWith("{")) return urlFromJson(decoded)
-        return decoded.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        return decoded.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
     }
 
     /** [decode] when [raw] is a share, else [raw] untouched. */
@@ -85,7 +92,7 @@ object AddonUrlCodec {
         val value = listOf("url", "baseUrl").firstNotNullOfOrNull { key ->
             (obj[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
         } ?: return null
-        return value.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        return value.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
     }
 
     private const val BASE64_CHARS =

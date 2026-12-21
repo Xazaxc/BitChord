@@ -2375,7 +2375,7 @@ private fun BitChordApp(
     val youtubeOAuthConsentLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult(),
     ) { result ->
-        viewModel.onYouTubeOAuthConsentResult(result.data)
+        viewModel.onYouTubeOAuthConsentResult(result.resultCode, result.data)
     }
     LaunchedEffect(viewModel) {
         viewModel.oauthConsentEvent.collect { intentSender ->

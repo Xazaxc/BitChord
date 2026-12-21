@@ -151,6 +151,9 @@ object SourceRegistry {
      * state — a module whose index has already been fetched — keeps it across
      * tracks instead of re-probing on every resolve.
      */
+    private val registryLock = Any()
+
+    @Volatile
     private var instances: Map<String, MusicSource> = emptyMap()
 
     fun init(context: Context) {
@@ -298,34 +301,36 @@ object SourceRegistry {
         qualityOptions: List<AddonQualityOption>,
         bitchordAuth: Boolean,
     ) {
-        val current = config(configId) ?: return
-        if (current.allowDownloads == allowDownloads &&
-            current.checkValidLossless == checkValidLossless &&
-            current.qualityOptions == qualityOptions &&
-            current.bitchordAuth == bitchordAuth
-        ) {
-            return
+        synchronized(registryLock) {
+            val current = config(configId) ?: return
+            if (current.allowDownloads == allowDownloads &&
+                current.checkValidLossless == checkValidLossless &&
+                current.qualityOptions == qualityOptions &&
+                current.bitchordAuth == bitchordAuth
+            ) {
+                return
+            }
+            TrackLog.d(
+                TAG,
+                "${current.displayName}: manifest now says allowDownloads=$allowDownloads " +
+                    "checkValidLossless=$checkValidLossless qualityOptions=${qualityOptions.map { it.value }} " +
+                    "bitchordAuth=$bitchordAuth",
+            )
+            publish(
+                configs.value.map {
+                    if (it.id == configId) {
+                        it.copy(
+                            allowDownloads = allowDownloads,
+                            checkValidLossless = checkValidLossless,
+                            qualityOptions = qualityOptions,
+                            bitchordAuth = bitchordAuth,
+                        )
+                    } else {
+                        it
+                    }
+                },
+            )
         }
-        TrackLog.d(
-            TAG,
-            "${current.displayName}: manifest now says allowDownloads=$allowDownloads " +
-                "checkValidLossless=$checkValidLossless qualityOptions=${qualityOptions.map { it.value }} " +
-                "bitchordAuth=$bitchordAuth",
-        )
-        publish(
-            configs.value.map {
-                if (it.id == configId) {
-                    it.copy(
-                        allowDownloads = allowDownloads,
-                        checkValidLossless = checkValidLossless,
-                        qualityOptions = qualityOptions,
-                        bitchordAuth = bitchordAuth,
-                    )
-                } else {
-                    it
-                }
-            },
-        )
     }
 
     /**
@@ -334,10 +339,12 @@ object SourceRegistry {
      * it was: there is nothing new to replace it with.
      */
     fun markAddonOutdated(configId: String) {
-        val current = config(configId) ?: return
-        if (current.bitchordAuth == false) return
-        TrackLog.d(TAG, "${current.displayName}: no usable manifest, so it can't declare bitchordAuth")
-        publish(configs.value.map { if (it.id == configId) it.copy(bitchordAuth = false) else it })
+        synchronized(registryLock) {
+            val current = config(configId) ?: return
+            if (current.bitchordAuth == false) return
+            TrackLog.d(TAG, "${current.displayName}: no usable manifest, so it can't declare bitchordAuth")
+            publish(configs.value.map { if (it.id == configId) it.copy(bitchordAuth = false) else it })
+        }
     }
 
     /** The common eligibility gate used by playback and download source walks. */

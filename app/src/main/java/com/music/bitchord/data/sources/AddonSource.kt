@@ -463,7 +463,7 @@ class AddonSource(
             } else if (ModuleSource.qualityTier(answer.qualityText) == ModuleSource.LOSSLESS) {
                 "flac"
             } else {
-                url.substringBefore('?').substringAfterLast('.')
+                url.substringBefore('#').substringBefore('?').substringAfterLast('.')
                     .lowercase(Locale.ROOT).takeIf { it in AUDIO_CODECS }
             }
 
@@ -497,7 +497,7 @@ class AddonSource(
     /** Dropped along with the source it belongs to — see [SourceRegistry.publish]. */
     fun release() {
         rows.clear()
-        client.clear()
+        client.release()
     }
 
     /** Forces the next completed track lookup back onto the network. */

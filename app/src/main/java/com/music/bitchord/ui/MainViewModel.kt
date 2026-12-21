@@ -994,19 +994,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile
     private var pendingSubscriptionAfterConsent: Triple<String, String, Boolean>? = null
 
-    fun onYouTubeOAuthConsentResult(data: android.content.Intent?) {
+    fun onYouTubeOAuthConsentResult(resultCode: Int, data: android.content.Intent?) {
         val pending = pendingSubscriptionAfterConsent
         pendingSubscriptionAfterConsent = null
-        val token = com.music.bitchord.auth.FirebaseGoogleSignInBridge.delegate
-            ?.extractYouTubeTokenFromIntent(getApplication(), data)
-        if (token.isNullOrBlank()) {
-            _userNotice.tryEmit("Izin akun YouTube belum diberikan")
+        val delegate = com.music.bitchord.auth.FirebaseGoogleSignInBridge.delegate
+        val token = delegate?.extractYouTubeTokenFromIntent(getApplication(), data)
+        if (resultCode != android.app.Activity.RESULT_OK || token.isNullOrBlank()) {
+            val detail = delegate?.extractYouTubeErrorFromIntent(getApplication(), data)
+            _userNotice.tryEmit(detail ?: "Izin akun YouTube belum diberikan")
             return
         }
         authStore.youtubeOAuthToken = token
         if (pending != null) {
             val (browseId, channelId, targetSubscribed) = pending
             performOAuthSubscriptionToggle(browseId, channelId, targetSubscribed, previous = !targetSubscribed, allowConsentPrompt = false)
+        } else {
+            loadLibrary()
         }
     }
 
@@ -1081,21 +1084,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             val err = result.exceptionOrNull()
             if (err is com.music.bitchord.auth.YouTubeOAuthLibrary.InsufficientScopeException ||
+                err is com.music.bitchord.auth.YouTubeOAuthLibrary.UnauthorizedException ||
                 err?.message?.contains("401") == true
             ) {
                 if (!email.isNullOrBlank()) {
-                    when (
-                        val outcome = com.music.bitchord.auth.FirebaseGoogleSignInBridge.delegate
-                            ?.authorizeYouTube(getApplication(), email)
-                    ) {
+                    val delegate = com.music.bitchord.auth.FirebaseGoogleSignInBridge.delegate
+                    // Evict Play Services' cached expired/under-scoped token before re-authorizing.
+                    delegate?.clearYouTubeToken(getApplication(), token)
+                    when (val outcome = delegate?.authorizeYouTube(getApplication(), email)) {
                         is com.music.bitchord.auth.YouTubeOAuthOutcome.Granted -> {
-                            if (outcome.accessToken != token) {
-                                authStore.youtubeOAuthToken = outcome.accessToken
-                                result = if (target) {
-                                    com.music.bitchord.auth.YouTubeOAuthLibrary.subscribe(outcome.accessToken, channelId)
-                                } else {
-                                    com.music.bitchord.auth.YouTubeOAuthLibrary.unsubscribe(outcome.accessToken, channelId)
-                                }
+                            authStore.youtubeOAuthToken = outcome.accessToken
+                            result = if (target) {
+                                com.music.bitchord.auth.YouTubeOAuthLibrary.subscribe(outcome.accessToken, channelId)
+                            } else {
+                                com.music.bitchord.auth.YouTubeOAuthLibrary.unsubscribe(outcome.accessToken, channelId)
                             }
                         }
                         is com.music.bitchord.auth.YouTubeOAuthOutcome.NeedsConsent -> {
@@ -2626,13 +2628,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 } else null
             if (!token.isNullOrBlank()) {
                 var oauthResult = com.music.bitchord.auth.YouTubeOAuthLibrary.fetchLibraryPage(token)
-                if (oauthResult.isFailure && !email.isNullOrBlank()) {
-                    val refreshed = (com.music.bitchord.auth.FirebaseGoogleSignInBridge.delegate
-                        ?.authorizeYouTube(getApplication(), email) as? com.music.bitchord.auth.YouTubeOAuthOutcome.Granted)
-                        ?.accessToken
-                    if (!refreshed.isNullOrBlank() && refreshed != token) {
-                        authStore.youtubeOAuthToken = refreshed
-                        oauthResult = com.music.bitchord.auth.YouTubeOAuthLibrary.fetchLibraryPage(refreshed)
+                val firstErr = oauthResult.exceptionOrNull()
+                if (firstErr != null && !email.isNullOrBlank() && (
+                        firstErr is com.music.bitchord.auth.YouTubeOAuthLibrary.UnauthorizedException ||
+                            firstErr is com.music.bitchord.auth.YouTubeOAuthLibrary.InsufficientScopeException ||
+                            firstErr.message?.contains("401") == true
+                        )
+                ) {
+                    val delegate = com.music.bitchord.auth.FirebaseGoogleSignInBridge.delegate
+                    delegate?.clearYouTubeToken(getApplication(), token)
+                    when (val outcome = delegate?.authorizeYouTube(getApplication(), email)) {
+                        is com.music.bitchord.auth.YouTubeOAuthOutcome.Granted -> {
+                            authStore.youtubeOAuthToken = outcome.accessToken
+                            oauthResult = com.music.bitchord.auth.YouTubeOAuthLibrary.fetchLibraryPage(outcome.accessToken)
+                        }
+                        is com.music.bitchord.auth.YouTubeOAuthOutcome.NeedsConsent -> {
+                            _oauthConsentEvent.tryEmit(outcome.intentSender)
+                        }
+                        else -> Unit
                     }
                 }
                 oauthResult.fold(
@@ -3364,7 +3377,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private const val TOP_PICKS_FILE = "top_picks_v4.json"
 
         /** Per-addon budget for the Addons search tab; a slow addon is left out, not waited on. */
-        private const val ADDON_SEARCH_TIMEOUT_MS = 12_000L
+        private const val ADDON_SEARCH_TIMEOUT_MS = 25_000L
         private const val ADDON_SEARCH_LIMIT = 20
 
         /** How many Spotify tracks are looked up on YouTube Music at once. */
@@ -4427,7 +4440,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         oauthToken: String?,
     ) {
         viewModelScope.launch {
+            val prevEmail = authStore.firebaseEmail
             authStore.setFirebaseGoogleAccount(uid, email, displayName)
+            if (!prevEmail.isNullOrBlank() && !prevEmail.equals(email, ignoreCase = true)) {
+                authStore.youtubeOAuthToken = null
+                com.music.bitchord.auth.YouTubeOAuthLibrary.clearCachedSubscriptions()
+                clearListenerState()
+                StreamResolver.onSessionChanged()
+            }
             if (!oauthToken.isNullOrBlank()) {
                 authStore.youtubeOAuthToken = oauthToken
             }
@@ -4479,11 +4499,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             )
             _signedIn.value = true
             reloadForAccount()
-            if (!oauthToken.isNullOrBlank()) {
-                runCatching {
-                    com.music.bitchord.data.backup.DriveBackup.signedIn(getApplication(), oauthToken)
-                }
-            }
         }
     }
 
@@ -4519,7 +4534,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         authStore.cookie = updated.cookie
         Innertube.cookie = updated.cookie.ifBlank { null }
         Innertube.selectChannel(profile.pageId, profile.dataSyncId, profile.authUser)
-        if (accountId.startsWith("firebase:") || updated.cookie.isBlank()) {
+        if (accountId.startsWith("firebase:")) {
             val prevEmail = authStore.firebaseEmail
             val nextEmail = source.email.ifBlank { profile.handle }
             authStore.setFirebaseGoogleAccount(
@@ -4612,7 +4627,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 Innertube.selectChannel(profile.pageId, profile.dataSyncId, profile.authUser)
                 _selectedChannelKey.value = profile.profileId
                 _selectedChannelName.value = profile.name
-                _signedIn.value = AuthStore.hasApiSid(session.cookie)
+                val isFirebaseAccount = targetAccountId.startsWith("firebase:")
+                if (isFirebaseAccount) {
+                    val prevEmail = authStore.firebaseEmail
+                    val nextEmail = session.email.ifBlank { profile.handle }
+                    authStore.setFirebaseGoogleAccount(
+                        uid = targetAccountId.removePrefix("firebase:"),
+                        email = nextEmail,
+                        displayName = profile.name,
+                    )
+                    if (!prevEmail.equals(nextEmail, ignoreCase = true)) {
+                        authStore.youtubeOAuthToken = null
+                        com.music.bitchord.auth.YouTubeOAuthLibrary.clearCachedSubscriptions()
+                    }
+                }
+                _signedIn.value = AuthStore.hasApiSid(session.cookie) || isFirebaseAccount
                 StreamResolver.onSessionChanged()
                 clearListenerState(restoreCached = true)
                 reloadForAccount()
@@ -4763,7 +4792,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             removeAccount(current)
             return
         }
-        viewModelScope.launch { runCatching { com.music.bitchord.data.listentogether.ListenTogether.leaveParty() } }
+        viewModelScope.launch {
+            runCatching { com.music.bitchord.data.listentogether.ListenTogether.leaveParty() }
+            runCatching { com.music.bitchord.auth.FirebaseGoogleSignInBridge.delegate?.signOutFirebase(getApplication()) }
+        }
+        com.music.bitchord.auth.YouTubeOAuthLibrary.clearCachedSubscriptions()
         authStore.signOut()
         listenerCache.clear()
         Innertube.cookie = null
@@ -4792,12 +4825,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         loadHome()
     }
 
-    private fun Throwable.friendly(): String = when {
-        message?.contains("resolve host", true) == true ||
-            message?.contains("Unable to resolve", true) == true -> text(R.string.no_internet_connection)
-        message?.contains("401") == true || message?.contains("403") == true ->
-            text(R.string.youtube_request_rejected)
-        else -> message ?: text(R.string.something_went_wrong)
+    private fun Throwable.friendly(): String = when (this) {
+        is com.music.bitchord.auth.YouTubeOAuthLibrary.UnauthorizedException ->
+            "Sesi YouTube kedaluwarsa — coba sinkronkan ulang akun Google"
+        is com.music.bitchord.auth.YouTubeOAuthLibrary.InsufficientScopeException ->
+            "Izin akses YouTube belum lengkap — setujui izin di prompt Google"
+        is com.music.bitchord.auth.YouTubeOAuthLibrary.ApiDisabledException ->
+            "YouTube Data API v3 belum aktif di Google Cloud Console"
+        is com.music.bitchord.auth.YouTubeOAuthLibrary.QuotaExceededException ->
+            "Kuota YouTube Data API v3 sedang penuh — coba lagi nanti"
+        else -> when {
+            message?.contains("resolve host", true) == true ||
+                message?.contains("Unable to resolve", true) == true -> text(R.string.no_internet_connection)
+            message?.contains("401") == true || message?.contains("403") == true ->
+                text(R.string.youtube_request_rejected)
+            else -> message ?: text(R.string.something_went_wrong)
+        }
     }
 
     private fun text(id: Int): String = getApplication<Application>().getString(id)
