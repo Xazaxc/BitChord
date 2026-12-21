@@ -200,7 +200,6 @@ data class AddonTrack(
      */
     @SerialName("audioMode") val audioMode: String? = null,
     @SerialName("audioModes") val audioModes: List<String> = emptyList(),
-    @SerialName("atmos") val atmos: Boolean? = null,
     /** Some addons state it outright instead of, or as well as, in [audioModes]. */
     @SerialName("atmos") val atmos: Boolean? = null,
     /**

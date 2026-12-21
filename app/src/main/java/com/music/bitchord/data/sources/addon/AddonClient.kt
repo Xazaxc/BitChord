@@ -523,7 +523,6 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
         clear()
         calls.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
-    }
 
     /**
      * Makes the next catalogue and stream lookups real requests without

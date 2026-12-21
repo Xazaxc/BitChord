@@ -161,9 +161,9 @@ fun SourcesScreen(
     LaunchedEffect(probeKey) {
         val probeTargets = configs.filter { it.kind.needsServer && it.isComplete && !it.awaitsLosslessOutput }
         kotlinx.coroutines.coroutineScope {
-            probeTargets.map { config ->
-                kotlinx.coroutines.async {
-                    val source = SourceRegistry.instance(config.id) ?: return@async
+            for (config in probeTargets) {
+                launch {
+                    val source = SourceRegistry.instance(config.id) ?: return@launch
                     health[config.id] = withContext(Dispatchers.IO) {
                         runCatching { source.health() }
                             .getOrElse { SourceHealth.Unreachable(it.message ?: "Failed") }
@@ -175,7 +175,7 @@ fun SourcesScreen(
                         }
                     }
                 }
-            }.forEach { it.await() }
+            }
         }
     }
 
