@@ -492,15 +492,17 @@ fun SettingsScreen(
                 // signs into are worth typing at this field even though none of
                 // them is named on the row itself.
                 row(accountTitle, "scrobbling", "last.fm", "listenbrainz") {
-                    val avatarUrl = account?.thumbnailUrl?.takeIf { signedIn }
+                    val avatarUrl = account?.thumbnailUrl?.takeIf { signedIn && it.isNotBlank() }
+                    var avatarFailed by remember(avatarUrl) { mutableStateOf(false) }
                     SettingsRow(
                         icon = SfIcons.Person,
-                        iconContent = avatarUrl?.let { url ->
+                        iconContent = avatarUrl?.takeUnless { avatarFailed }?.let { url ->
                             {
                                 AsyncImage(
                                     model = url,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
+                                    onError = { avatarFailed = true },
                                     modifier = Modifier.size(ICON_SIZE).clip(CircleShape),
                                 )
                             }
@@ -2166,7 +2168,7 @@ fun SettingsScreen(
         if (section == null && searchQuery.isBlank()) {
         Text(
             text = buildAnnotatedString {
-                append("bitchord $version (Edit #46)  ")
+                append("bitchord $version (Edit #47)  ")
                 val linkStyles = TextLinkStyles(
                     style = SpanStyle(
                         color = MaterialTheme.colorScheme.primary,
@@ -2510,11 +2512,14 @@ internal fun AccountCard(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (account?.thumbnailUrl != null) {
+        val avatarUrl = account?.thumbnailUrl?.takeIf { it.isNotBlank() }
+        var avatarFailed by remember(avatarUrl) { mutableStateOf(false) }
+        if (avatarUrl != null && !avatarFailed) {
             AsyncImage(
-                model = account.thumbnailUrl,
+                model = avatarUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                onError = { avatarFailed = true },
                 modifier = Modifier.size(52.dp).clip(CircleShape).thumbnailBorder(CircleShape),
             )
         } else {

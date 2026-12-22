@@ -74,6 +74,7 @@ object YouTubeOAuthLibrary {
         accessToken: String,
         fallbackEmail: String,
         fallbackName: String?,
+        fallbackPhotoUrl: String? = null,
     ): Account? = withContext(Dispatchers.IO) {
         runCatching {
             val req = Request.Builder()
@@ -90,6 +91,7 @@ object YouTubeOAuthLibrary {
                 ?: fallbackName?.takeIf { it.isNotBlank() }
                 ?: fallbackEmail.substringBefore('@')
             val thumb = bestThumb(snippet?.get("thumbnails")?.jsonObject)
+                ?: fallbackPhotoUrl?.takeIf { it.isNotBlank() }
             Account(name = title, email = fallbackEmail, thumbnailUrl = thumb)
         }.getOrNull()
     }

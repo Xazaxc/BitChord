@@ -2001,18 +2001,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     ?: (com.music.bitchord.auth.FirebaseGoogleSignInBridge.delegate
                         ?.authorizeYouTube(getApplication(), email) as? com.music.bitchord.auth.YouTubeOAuthOutcome.Granted)
                         ?.accessToken?.also { authStore.youtubeOAuthToken = it }
+                val fallbackPhoto = authStore.firebasePhotoUrl?.takeIf { it.isNotBlank() }
+                    ?: com.music.bitchord.auth.FirebaseGoogleSignInBridge.delegate?.currentAccount()?.photoUrl
+                        ?.takeIf { it.isNotBlank() }
+                        ?.also { authStore.firebasePhotoUrl = it }
                 account = if (!token.isNullOrBlank()) {
                     com.music.bitchord.auth.YouTubeOAuthLibrary.fetchChannelProfile(
                         accessToken = token,
                         fallbackEmail = email,
                         fallbackName = authStore.firebaseDisplayName,
+                        fallbackPhotoUrl = fallbackPhoto,
                     )
                 } else null
                 if (account == null) {
                     account = Account(
                         name = authStore.firebaseDisplayName?.takeIf { it.isNotBlank() } ?: email.substringBefore('@'),
                         email = email,
-                        thumbnailUrl = null,
+                        thumbnailUrl = fallbackPhoto,
                     )
                 }
             }
@@ -4451,11 +4456,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (!oauthToken.isNullOrBlank()) {
                 authStore.youtubeOAuthToken = oauthToken
             }
+            val firebasePhoto = com.music.bitchord.auth.FirebaseGoogleSignInBridge.delegate
+                ?.currentAccount()?.photoUrl?.takeIf { it.isNotBlank() }
+                ?: authStore.firebasePhotoUrl?.takeIf { it.isNotBlank() }
+            if (!firebasePhoto.isNullOrBlank()) authStore.firebasePhotoUrl = firebasePhoto
             val channelAccount = if (!oauthToken.isNullOrBlank()) {
                 com.music.bitchord.auth.YouTubeOAuthLibrary.fetchChannelProfile(
                     accessToken = oauthToken,
                     fallbackEmail = email,
                     fallbackName = displayName,
+                    fallbackPhotoUrl = firebasePhoto,
                 )
             } else null
             val accountId = authStore.sessions.firstOrNull {
@@ -4466,6 +4476,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 ?: displayName?.takeIf { it.isNotBlank() }
                 ?: email.substringBefore('@')
             val resolvedAvatar = channelAccount?.thumbnailUrl
+                ?: firebasePhoto
                 ?: previous?.profiles?.firstOrNull()?.avatar
             val profileId = previous?.activeProfileId ?: "firebase:$uid"
             val profile = YouTubeProfile(

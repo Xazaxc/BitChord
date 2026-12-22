@@ -169,7 +169,7 @@ fun YtMusicLoginScreen(
         val restored = firebaseDelegate.attemptAutoSignIn(context)
         if (restored != null) {
             firebaseAccount = restored
-            authStore.setFirebaseGoogleAccount(restored.uid, restored.email, restored.displayName)
+            authStore.setFirebaseGoogleAccount(restored.uid, restored.email, restored.displayName, restored.photoUrl)
             val savedToken = authStore.youtubeOAuthToken
             if (!savedToken.isNullOrBlank()) {
                 oauthStatus = "Akses YouTube Music OAuth aktif"
@@ -258,6 +258,7 @@ fun YtMusicLoginScreen(
                                                         result.account.uid,
                                                         result.account.email,
                                                         result.account.displayName,
+                                                        result.account.photoUrl,
                                                     )
                                                     when (val yt = firebaseDelegate.authorizeYouTube(context, result.account.email)) {
                                                         is YouTubeOAuthOutcome.Granted -> {

@@ -83,15 +83,15 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         mkdir -p release-apks
-        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit46-HP-universal.apk
-        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit46-HP-arm64.apk
-        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit46-TV-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit47-HP-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit47-HP-arm64.apk
+        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit47-TV-universal.apk
         for old in $(gh release view v1.11.1-custom --json assets -q '.assets[].name'); do
           case "$old" in
             *.apk) gh release delete-asset v1.11.1-custom "$old" --yes || true ;;
           esac
         done
         gh release edit v1.11.1-custom \
-          --title "BitChord v1.11.1 (Edit #46)" \
-          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Perbaikan Edit #46: tangani akun Google yang belum memiliki channel YouTube (HTTP 404 channelNotFound pada endpoint mine=true YouTube Data API v3) sebagai library kosong agar login tidak terblokir; otomatis tersinkron kembali jika channel YouTube dibuat. Termasuk seluruh perbaikan Edit #45 (login Google/YouTube API v3 lintas HP, deteksi perangkat audio, dan stabilitas addon). Untuk HP Android gunakan **BitChord-v1.11.1-Edit46-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit46-TV-universal.apk**."
+          --title "BitChord v1.11.1 (Edit #47)" \
+          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Perbaikan Edit #47: (1) Perbaiki prompt update yang terus muncul (bump CURRENT_EDIT_NUMBER ke 47 di AppUpdateChecker.kt agar sesuai dengan rilis Edit #47); (2) Simpan & tampilkan foto profil Google asli (Firebase user.photoUrl & Credential Manager profilePictureUri) di AuthStore, DriveAuth, YouTubeOAuthLibrary, dan MainViewModel dengan fallback ikon rapi saat gagal muat; (3) Pesan error jelas untuk sertifikat SSL tidak dipercaya (CertPathValidatorException) & deployment Vercel yang sudah dihapus (DEPLOYMENT_NOT_FOUND) di SourceFormats.kt. Untuk HP Android gunakan **BitChord-v1.11.1-Edit47-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit47-TV-universal.apk**."
         gh release upload v1.11.1-custom release-apks/*.apk --clobber

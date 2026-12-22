@@ -67,6 +67,7 @@ object DriveAuth {
         val uid: String,
         val email: String,
         val displayName: String?,
+        val photoUrl: String? = null,
     )
 
     sealed interface SignInResult {
@@ -159,7 +160,12 @@ object DriveAuth {
     }
 
     private fun FirebaseGoogleAccount.toBridgeInfo(): FirebaseGoogleAccountInfo =
-        FirebaseGoogleAccountInfo(uid = uid, email = email, displayName = displayName)
+        FirebaseGoogleAccountInfo(
+            uid = uid,
+            email = email,
+            displayName = displayName,
+            photoUrl = photoUrl,
+        )
 
     /** Currently signed-in Firebase Google account, or null if not authenticated. */
     fun currentFirebaseAccount(): FirebaseGoogleAccount? = runCatching {
@@ -169,6 +175,7 @@ object DriveAuth {
             uid = user.uid,
             email = email,
             displayName = user.displayName?.takeIf { it.isNotBlank() },
+            photoUrl = user.photoUrl?.toString()?.takeIf { it.isNotBlank() },
         )
     }.getOrNull()
 
@@ -192,8 +199,8 @@ object DriveAuth {
         return try {
             val cred = CredentialManager.create(context).getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val idToken = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                signInFirebaseWithIdToken(idToken)
+                val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
+                signInFirebaseWithIdToken(googleCred.idToken, googleCred.profilePictureUri?.toString())
             } else {
                 null
             }
@@ -263,8 +270,8 @@ object DriveAuth {
 
     private suspend fun credentialToSignInResult(cred: androidx.credentials.Credential): SignInResult =
         if (cred is CustomCredential && cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-            val idToken = GoogleIdTokenCredential.createFrom(cred.data).idToken
-            val account = signInFirebaseWithIdToken(idToken)
+            val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
+            val account = signInFirebaseWithIdToken(googleCred.idToken, googleCred.profilePictureUri?.toString())
                 ?: return SignInResult.Error("Firebase Authentication tidak mengembalikan email akun Google")
             SignInResult.Success(account)
         } else {
@@ -404,7 +411,10 @@ object DriveAuth {
         signOutFirebase(context)
     }
 
-    private suspend fun signInFirebaseWithIdToken(idToken: String): FirebaseGoogleAccount? {
+    private suspend fun signInFirebaseWithIdToken(
+        idToken: String,
+        fallbackPhotoUrl: String? = null,
+    ): FirebaseGoogleAccount? {
         val credential = GoogleAuthProvider.getCredential(idToken, null)
         val result = Firebase.auth.signInWithCredential(credential).await()
         val user = result.user ?: Firebase.auth.currentUser ?: return null
@@ -413,6 +423,8 @@ object DriveAuth {
             uid = user.uid,
             email = email,
             displayName = user.displayName?.takeIf { it.isNotBlank() },
+            photoUrl = user.photoUrl?.toString()?.takeIf { it.isNotBlank() }
+                ?: fallbackPhotoUrl?.takeIf { it.isNotBlank() },
         )
     }
 

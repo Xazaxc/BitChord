@@ -239,6 +239,10 @@ object SourceFormats {
             .build()
         Http.transportClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
+                val vercelErr = response.header("X-Vercel-Error")
+                if (response.code == 404 && vercelErr.equals("DEPLOYMENT_NOT_FOUND", ignoreCase = true)) {
+                    throw AddonException("Deployment Vercel tidak ditemukan (404) — URL addon sudah tidak aktif")
+                }
                 if (response.code == 429) throw AddonUnavailable("This addon is rate limiting BitChord")
                 if (response.code >= 500) throw AddonUnavailable("HTTP ${response.code}")
                 throw AddonException("HTTP ${response.code}")
@@ -248,7 +252,31 @@ object SourceFormats {
             bytes.toString(Charsets.UTF_8).takeIf { it.isNotBlank() }
                 ?: throw AddonException("Empty response")
         }
+    }.recoverCatching { failure ->
+        if (failure.isUntrustedCertificateError()) {
+            throw AddonException(
+                "Sertifikat SSL server tidak dipercaya oleh HP ini. " +
+                    "Periksa tanggal/jam perangkat, sertifikat sistem, atau blokir DNS/ISP.",
+            )
+        }
+        throw failure
     }.onFailure {
         TrackLog.d(TAG, "identify(${AddonClient.redact(url)}) failed: ${it.message}")
+    }
+
+    private fun Throwable.isUntrustedCertificateError(): Boolean {
+        var cur: Throwable? = this
+        var depth = 0
+        while (cur != null && depth < 8) {
+            if (cur is javax.net.ssl.SSLHandshakeException ||
+                cur is java.security.cert.CertPathValidatorException ||
+                cur.message?.contains("Trust anchor for certification path not found", ignoreCase = true) == true
+            ) {
+                return true
+            }
+            cur = cur.cause
+            depth++
+        }
+        return false
     }
 }

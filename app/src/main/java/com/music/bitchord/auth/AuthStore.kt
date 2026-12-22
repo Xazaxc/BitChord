@@ -136,6 +136,12 @@ class AuthStore(context: Context) {
             if (value.isNullOrBlank()) remove(KEY_FIREBASE_DISPLAY_NAME) else putString(KEY_FIREBASE_DISPLAY_NAME, value)
         }.apply()
 
+    var firebasePhotoUrl: String?
+        get() = prefs.getString(KEY_FIREBASE_PHOTO_URL, null)
+        set(value) = prefs.edit().apply {
+            if (value.isNullOrBlank()) remove(KEY_FIREBASE_PHOTO_URL) else putString(KEY_FIREBASE_PHOTO_URL, value)
+        }.apply()
+
     var youtubeOAuthToken: String?
         get() {
             val owner = prefs.getString(KEY_YT_OAUTH_EMAIL, null)
@@ -155,15 +161,22 @@ class AuthStore(context: Context) {
             }
         }.apply()
 
-    fun setFirebaseGoogleAccount(uid: String?, email: String?, displayName: String?) {
+    fun setFirebaseGoogleAccount(
+        uid: String?,
+        email: String?,
+        displayName: String?,
+        photoUrl: String? = null,
+    ) {
         val prevEmail = prefs.getString(KEY_FIREBASE_EMAIL, null)
         prefs.edit().apply {
             if (uid.isNullOrBlank()) remove(KEY_FIREBASE_UID) else putString(KEY_FIREBASE_UID, uid)
             if (email.isNullOrBlank()) remove(KEY_FIREBASE_EMAIL) else putString(KEY_FIREBASE_EMAIL, email)
             if (displayName.isNullOrBlank()) remove(KEY_FIREBASE_DISPLAY_NAME) else putString(KEY_FIREBASE_DISPLAY_NAME, displayName)
+            if (!photoUrl.isNullOrBlank()) putString(KEY_FIREBASE_PHOTO_URL, photoUrl)
             if (!email.isNullOrBlank() && !prevEmail.isNullOrBlank() && !prevEmail.equals(email, ignoreCase = true)) {
                 remove(KEY_YT_OAUTH_TOKEN)
                 remove(KEY_YT_OAUTH_EMAIL)
+                if (photoUrl.isNullOrBlank()) remove(KEY_FIREBASE_PHOTO_URL)
             }
         }.apply()
     }
@@ -173,6 +186,7 @@ class AuthStore(context: Context) {
             .remove(KEY_FIREBASE_UID)
             .remove(KEY_FIREBASE_EMAIL)
             .remove(KEY_FIREBASE_DISPLAY_NAME)
+            .remove(KEY_FIREBASE_PHOTO_URL)
             .remove(KEY_YT_OAUTH_TOKEN)
             .remove(KEY_YT_OAUTH_EMAIL)
             .apply()
@@ -355,6 +369,7 @@ class AuthStore(context: Context) {
         private const val KEY_FIREBASE_UID = "firebase_google_uid"
         private const val KEY_FIREBASE_EMAIL = "firebase_google_email"
         private const val KEY_FIREBASE_DISPLAY_NAME = "firebase_google_display_name"
+        private const val KEY_FIREBASE_PHOTO_URL = "firebase_google_photo_url"
         private const val KEY_YT_OAUTH_TOKEN = "youtube_oauth_token"
         private const val KEY_YT_OAUTH_EMAIL = "youtube_oauth_email"
         private const val SETTING_PREFIX = "setting."
@@ -366,6 +381,7 @@ data class FirebaseGoogleAccountInfo(
     val uid: String,
     val email: String,
     val displayName: String?,
+    val photoUrl: String? = null,
 )
 
 sealed interface FirebaseGoogleSignInResult {
