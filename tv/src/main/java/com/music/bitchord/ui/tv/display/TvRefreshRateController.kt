@@ -52,7 +52,11 @@ object TvRefreshRateController {
             override fun onDisplayChanged(displayId: Int) {
                 if (displayId == display?.displayId) {
                     updateCapabilities(display)
-                    applyToWindow(activity, _preference.value)
+                    // Avoid re-applying window mode on every display refresh callback when on SYSTEM_AUTO,
+                    // which causes HDMI/video switching glitches and stutter on Android TV.
+                    if (_preference.value != TvRefreshRatePreference.SYSTEM_AUTO) {
+                        applyToWindow(activity, _preference.value)
+                    }
                 }
             }
         }

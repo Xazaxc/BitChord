@@ -83,15 +83,15 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         mkdir -p release-apks
-        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit47-HP-universal.apk
-        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit47-HP-arm64.apk
-        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit47-TV-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit48-HP-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.11.1-Edit48-HP-arm64.apk
+        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.11.1-Edit48-TV-universal.apk
         for old in $(gh release view v1.11.1-custom --json assets -q '.assets[].name'); do
           case "$old" in
             *.apk) gh release delete-asset v1.11.1-custom "$old" --yes || true ;;
           esac
         done
         gh release edit v1.11.1-custom \
-          --title "BitChord v1.11.1 (Edit #47)" \
-          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Perbaikan Edit #47: (1) Perbaiki prompt update yang terus muncul (bump CURRENT_EDIT_NUMBER ke 47 di AppUpdateChecker.kt agar sesuai dengan rilis Edit #47); (2) Simpan & tampilkan foto profil Google asli (Firebase user.photoUrl & Credential Manager profilePictureUri) di AuthStore, DriveAuth, YouTubeOAuthLibrary, dan MainViewModel dengan fallback ikon rapi saat gagal muat; (3) Pesan error jelas untuk sertifikat SSL tidak dipercaya (CertPathValidatorException) & deployment Vercel yang sudah dihapus (DEPLOYMENT_NOT_FOUND) di SourceFormats.kt. Untuk HP Android gunakan **BitChord-v1.11.1-Edit47-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit47-TV-universal.apk**."
+          --title "BitChord v1.11.1 (Edit #48)" \
+          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Perbaikan Edit #48: (1) Top Artists & algoritma rekomendasi (TopPicks.kt) sekarang lebih mengutamakan riwayat akun YouTube Music terbaru, memperluas pool rotasi ke 18 artis, dan menurunkan bobot afinitas lama agar tidak stagnan; (2) Song/Daily Mixes (SmartRecommender.kt) sekarang di-shuffle & disebar per artis di dalam cluster bahasa agar tidak selalu dibuka lagu yang sama; (3) Android TV (TvRefreshRateController.kt) tidak lagi memaksa applyToWindow berulang di onDisplayChanged saat SYSTEM_AUTO untuk mengurangi glitch/stutter di awal lagu & saat ganti video. Untuk HP Android gunakan **BitChord-v1.11.1-Edit48-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.11.1-Edit48-TV-universal.apk**."
         gh release upload v1.11.1-custom release-apks/*.apk --clobber

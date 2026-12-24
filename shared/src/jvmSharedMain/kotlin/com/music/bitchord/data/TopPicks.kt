@@ -52,13 +52,13 @@ object TopPicks {
      * build draws afresh, weighted toward the top, so the row changes each
      * time it is built without leaving the listener's own taste.
      */
-    private const val ARTIST_POOL = 10
+    private const val ARTIST_POOL = 18
 
-    /** How much of yesterday's affinity survives each build. */
-    private const val AFFINITY_DECAY = 0.6
+    /** How much of yesterday's affinity survives each build (lower = adapts faster to new listening). */
+    private const val AFFINITY_DECAY = 0.35
 
-    /** How heavily learned affinity tips the ranking over today's signals. */
-    private const val AFFINITY_WEIGHT = 1.5
+    /** How heavily learned affinity tips the ranking over today's live YouTube history. */
+    private const val AFFINITY_WEIGHT = 0.85
 
     /** Affinity is a taste profile, not a history: keep only the strongest names. */
     private const val AFFINITY_LIMIT = 200
@@ -512,19 +512,19 @@ object TopPicks {
             val (_, score) = scores[id] ?: (name to 0.0)
             scores[id] = name to score + weight
         }
-        // The account's history is the strongest signal: every row counts
-        // once, with a little extra the more recent it is.
+        // The account's live YouTube history is the strongest signal: every row
+        // counts once, with a strong boost for the most recently played songs.
         history.forEachIndexed { index, song ->
             val recency = 1.0 - index.toDouble() / history.size.coerceAtLeast(1)
             val lead = song.artists.firstOrNull { it.browseId != null }
-            if (lead != null) credit(lead.browseId, lead.name, 1.0 + recency * 0.5)
-            else credit(song.artistId, song.artist, 1.0 + recency * 0.5)
+            if (lead != null) credit(lead.browseId, lead.name, 1.5 + recency * 1.5)
+            else credit(song.artistId, song.artist, 1.5 + recency * 1.5)
         }
         // The app's own chart is the second opinion, and all there is signed
-        // out. It is also the only signal that keeps score while history is
-        // unavailable, which is why it feeds [updateAffinity] too.
+        // out. Weighted lower than live history so past favorites don't lock
+        // the row forever when the listener's account taste moves on.
         local.forEachIndexed { index, artist ->
-            credit(artist.browseId, artist.name, (local.size - index).toDouble() * 0.5)
+            credit(artist.browseId, artist.name, (local.size - index).toDouble() * 0.25)
         }
         // Blend live in-session taste signals from SmartRecommender so Home Top Picks
         // reflects liked/completed artists and avoids early-skipped artists.
@@ -580,13 +580,13 @@ object TopPicks {
                 ?: song.artistId
             if (id == null || !id.startsWith("UC")) return@forEachIndexed
             val recency = 1.0 - index.toDouble() / history.size.coerceAtLeast(1)
-            next[id] = (next[id] ?: 0.0) + 1.0 + recency * 0.75
+            next[id] = (next[id] ?: 0.0) + 1.5 + recency * 1.25
         }
         local.artists.forEachIndexed { index, artist ->
             val id = artist.browseId?.takeIf { it.startsWith("UC") } ?: return@forEachIndexed
             val position = (local.artists.size - index).toDouble()
             val plays = local.artistPlays[id]?.coerceAtMost(PLAYS_CAP)?.toDouble() ?: 0.0
-            next[id] = (next[id] ?: 0.0) + position * 0.5 + plays * 0.2
+            next[id] = (next[id] ?: 0.0) + position * 0.25 + plays * 0.1
         }
         return next.entries
             .filter { it.value > 0.01 }

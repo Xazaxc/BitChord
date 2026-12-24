@@ -287,23 +287,27 @@ object SmartRecommender {
             it.isPodcast || isArtistBlockedIn(it.artist, blocked) || it.videoId in skipped
         }.distinctBy { it.videoId }
         if (music.size < 4) return emptyList()
-        // Cluster by language scene first so Javanese/Indonesian/Korean/English stay coherent inside each mix.
+        // Cluster by language scene first so Javanese/Indonesian/Korean/English stay coherent inside each mix,
+        // and shuffle within each cluster so mixes rotate instead of sticking on one lead track.
         val bySceneAndArtist = music
             .groupBy { detectLanguageScene(it.title, it.artist) to (QueueBuilder.artistSet(it.artist).firstOrNull() ?: "mix") }
             .entries
             .sortedWith(compareBy({ it.key.first.ordinal }, { -it.value.size }))
-            .map { it.value }
+            .map { it.value.shuffled() }
         val buckets = Array(4) { mutableListOf<Song>() }
         bySceneAndArtist.forEachIndexed { i, group ->
             buckets[i % 4].addAll(group)
         }
         return buckets.mapIndexedNotNull { idx, list ->
-            if (list.isEmpty()) null else DynamicPlaylist(
-                id = "smart:daily_mix_${idx + 1}",
-                title = "Daily Mix ${idx + 1}",
-                subtitle = list.map { it.artist }.distinct().take(3).joinToString(", "),
-                songs = list.take(25),
-            )
+            if (list.isEmpty()) null else {
+                val varied = spreadByArtist(list.shuffled()) { it.artist }.take(25)
+                DynamicPlaylist(
+                    id = "smart:daily_mix_${idx + 1}",
+                    title = "Daily Mix ${idx + 1}",
+                    subtitle = varied.map { it.artist }.distinct().take(3).joinToString(", "),
+                    songs = varied,
+                )
+            }
         }
     }
 
