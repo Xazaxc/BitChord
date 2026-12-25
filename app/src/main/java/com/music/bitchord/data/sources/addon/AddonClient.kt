@@ -395,7 +395,13 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
         var authAllowed = true
         var rejectedToken: String? = null
         while (true) {
-            (quietUntilMs - System.currentTimeMillis()).takeIf { it > 0 }?.let { delay(it) }
+            while (true) {
+                val waitMs = quietUntilMs - System.currentTimeMillis()
+                if (waitMs <= 0) break
+                // Avoid stalling track start or search for up to a minute on a rate-limited addon.
+                if (waitMs > MAX_CALL_WAIT_MS) throw AddonUnavailable("This addon is rate limiting BitChord")
+                delay(waitMs)
+            }
 
             val auth = if (authRequired && authAllowed) authHeaders(currentUrl, rejectedToken) else emptyMap()
             val request = Request.Builder().url(currentUrl)
@@ -623,6 +629,7 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
          * run of tracks.
          */
         const val MANIFEST_TTL_MS = 10 * 60 * 1000L
+        private const val MAX_CALL_WAIT_MS = 8_000L
 
         /** Whether a catalogue holds a recording is not a fact that turns over minute to minute. */
         const val SEARCH_TTL_MS = 10 * 60 * 1000L

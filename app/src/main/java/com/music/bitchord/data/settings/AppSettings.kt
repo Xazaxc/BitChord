@@ -1412,7 +1412,13 @@ object AppSettings {
             webdavPassword.value,
         )
         pinnedPlaylists.value = readPinnedPlaylists()
-        discordToken.value = authStore.discordToken.orEmpty()
+        val savedDiscord = authStore.discordToken.orEmpty()
+        if (savedDiscord.isNotEmpty() && !authStore.discordTokenHasWebIdentity) {
+            authStore.discordToken = null
+            discordToken.value = ""
+        } else {
+            discordToken.value = savedDiscord
+        }
         discordUsername.value = prefs.getString(KEY_DISCORD_USERNAME, "").orEmpty()
         discordName.value = prefs.getString(KEY_DISCORD_NAME, "").orEmpty()
         discordAvatar.value = prefs.getString(KEY_DISCORD_AVATAR, "").orEmpty()
