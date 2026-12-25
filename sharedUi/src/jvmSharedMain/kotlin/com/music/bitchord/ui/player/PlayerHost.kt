@@ -360,6 +360,8 @@ interface PlayerSettingsSource {
     val karaokeStatus: StateFlow<KaraokeStatus>
     /** This device can't run Karaoke: too little memory, or timed too slow for it. */
     val karaokeUnsupported: StateFlow<Boolean>
+    /** True when this device runs the lighter vocals-only Karaoke model instead of 4-stem. */
+    val karaokeVocalsOnly: StateFlow<Boolean>
 
     fun setLastPlayerScreen(value: LastPlayerScreen)
     fun setLyricsOffsetMs(value: Int)
