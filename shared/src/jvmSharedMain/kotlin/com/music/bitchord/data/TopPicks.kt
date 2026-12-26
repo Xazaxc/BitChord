@@ -124,16 +124,16 @@ object TopPicks {
         val historyAsync = async { YtMusicRepository.recentHistory().getOrNull().orEmpty() }
         val mixesAsync = async { findMixes(homeShelves) }
 
-        val history = historyAsync.await()
+        val sessionRecent = com.music.bitchord.playback.SmartRecommender.recentPlayedSongs()
+        val history = (sessionRecent + historyAsync.await()).distinctBy { it.videoId }
         // Learn first, then rank against what was learned, so today's listening
-        // moves the row even on a build where the history request came back
-        // empty (signed out, or offline with only the local chart).
+        // moves the row immediately even when YouTube's history cache lags.
         val learned = updateAffinity(affinity, history, local)
         val recentArtists = recent.asSequence()
             .filter { it.startsWith(ARTIST_PREFIX) }
             .map { it.removePrefix(ARTIST_PREFIX) }
             .toSet()
-        val ranked = rankArtists(history, local.artists, learned)
+        val ranked = rankArtists(history, local.artists, learned, local.artistPlays)
         // Drawing from the whole pool, freshest-first, is the discovery half:
         // an artist on the last row sits behind every artist that wasn't.
         val picked = selectArtists(ranked.take(ARTIST_POOL), ARTISTS, recentArtists, random)
@@ -504,6 +504,7 @@ object TopPicks {
         history: List<Song>,
         local: List<ArtistRef>,
         affinity: Map<String, Double> = emptyMap(),
+        artistPlays: Map<String, Int> = emptyMap(),
     ): List<ArtistRef> {
         val scores = LinkedHashMap<String, Pair<String, Double>>()
         fun credit(id: String?, name: String, weight: Double) {
@@ -512,19 +513,21 @@ object TopPicks {
             val (_, score) = scores[id] ?: (name to 0.0)
             scores[id] = name to score + weight
         }
-        // The account's live YouTube history is the strongest signal: every row
-        // counts once, with a strong boost for the most recently played songs.
+        // The account's live YouTube history + in-session plays are the strongest signal:
+        // repeated plays compound with recency so frequently played artists rise naturally.
         history.forEachIndexed { index, song ->
             val recency = 1.0 - index.toDouble() / history.size.coerceAtLeast(1)
             val lead = song.artists.firstOrNull { it.browseId != null }
-            if (lead != null) credit(lead.browseId, lead.name, 1.5 + recency * 1.5)
-            else credit(song.artistId, song.artist, 1.5 + recency * 1.5)
+            if (lead != null) credit(lead.browseId, lead.name, 1.5 + recency * 2.0)
+            else credit(song.artistId, song.artist, 1.5 + recency * 2.0)
         }
-        // The app's own chart is the second opinion, and all there is signed
-        // out. Weighted lower than live history so past favorites don't lock
-        // the row forever when the listener's account taste moves on.
+        // Factor in actual recent play counts (from Replay / ListeningStats) using log-like
+        // diminishing returns so heavy listening moves Top Artists without one binge locking it.
         local.forEachIndexed { index, artist ->
-            credit(artist.browseId, artist.name, (local.size - index).toDouble() * 0.25)
+            val id = artist.browseId
+            val plays = id?.let { artistPlays[it] }?.coerceIn(0, PLAYS_CAP) ?: 0
+            val playBoost = kotlin.math.ln(1.0 + plays.toDouble()) * 1.4
+            credit(id, artist.name, (local.size - index).toDouble() * 0.2 + playBoost)
         }
         // Blend live in-session taste signals from SmartRecommender so Home Top Picks
         // reflects liked/completed artists and avoids early-skipped artists.

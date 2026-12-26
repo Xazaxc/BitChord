@@ -83,15 +83,15 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         mkdir -p release-apks
-        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.12-Edit50-HP-universal.apk
-        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.12-Edit50-HP-arm64.apk
-        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.12-Edit50-TV-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.12-Edit51-HP-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.12-Edit51-HP-arm64.apk
+        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.12-Edit51-TV-universal.apk
         for old in $(gh release view v1.11.1-custom --json assets -q '.assets[].name'); do
           case "$old" in
             *.apk) gh release delete-asset v1.11.1-custom "$old" --yes || true ;;
           esac
         done
         gh release edit v1.11.1-custom \
-          --title "BitChord v1.12 (Edit #50)" \
-          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Pembaruan v1.12 (Edit #50): (1) Versi aplikasi disinkronkan ke **1.12 (versionCode 48)** mengikuti upstream TeamBitChord/BitChord, termasuk URL updater resmi; (2) Fix bug migrasi Discord: token lama tanpa identitas web client otomatis dibersihkan sekali agar tidak terus gagal/revoked; (3) Fix bug Addon 429: cooldown lebih dari 8 detik langsung gagal cepat agar tidak menahan start lagu atau pencarian hingga 1 menit. Termasuk seluruh fitur v1.12 Wave 1 (Lirik '♪', Discord RPC, Karaoke vocals-only) dan seluruh fitur kustom kita. Untuk HP Android gunakan **BitChord-v1.12-Edit50-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.12-Edit50-TV-universal.apk**."
+          --title "BitChord v1.12 (Edit #51)" \
+          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Pembaruan v1.12 (Edit #51): (1) Algoritma Top Artists & Top Picks diperbarui — sekarang menggabungkan riwayat YouTube Music + sesi pemutaran langsung + jumlah putar asli THIS_WEEK (bobot 2x) dan THIS_MONTH (ln(1+plays)) dengan pool 20 artis agar tidak monoton di favorit lama; (2) Slot refresh Top Picks dipercepat dari 1 jam menjadi setiap 15 menit agar langsung mengikuti lagu yang sering diputar. Untuk HP Android gunakan **BitChord-v1.12-Edit51-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.12-Edit51-TV-universal.apk**."
         gh release upload v1.11.1-custom release-apks/*.apk --clobber

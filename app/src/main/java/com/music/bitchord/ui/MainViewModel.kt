@@ -2414,9 +2414,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         loadTopPicks(listenerKey(), rebuild = false)
     }
 
-    /** Which hour of the clock [now] falls in: the date and the hour, 00 to 23. */
+    /** Which 15-minute slot [now] falls in so Top Picks refreshes dynamically with recent plays. */
     private fun topPicksSlot(now: LocalDateTime = LocalDateTime.now()): String =
-        "${now.toLocalDate()}T%02d".format(now.hour)
+        "${now.toLocalDate()}T%02d:%02d".format(now.hour, (now.minute / 15) * 15)
 
     private suspend fun buildTopPicks(stored: TopPicks.Stored?): TopPicks.Build? {
         // Home's first page may already hold the account's mixes; give it a
@@ -2440,17 +2440,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** This app's own Replay chart for the month — Top Picks' second opinion, and all it has signed out. */
+    /** Blends this week's + this month's listening stats so Top Artists tracks what you play *now*, not old favorites forever. */
     private suspend fun localTaste(): TopPicks.LocalTaste {
         val month = runCatching { ListeningStats.summary(ReplayPeriod.THIS_MONTH) }.getOrNull()
-            ?: return TopPicks.LocalTaste()
+        val week = runCatching { ListeningStats.summary(ReplayPeriod.THIS_WEEK) }.getOrNull()
+        val primary = week?.takeIf { it.artists.size >= 3 } ?: month ?: return TopPicks.LocalTaste()
+        val combinedArtists = (week?.artists.orEmpty() + month?.artists.orEmpty())
+            .distinctBy { it.browseId ?: it.title.lowercase() }
+            .take(20)
+            .map { ArtistRef(name = it.title, browseId = it.browseId) }
+        val plays = HashMap<String, Int>()
+        month?.artists?.forEach { entry ->
+            entry.browseId?.let { plays[it] = (plays[it] ?: 0) + entry.plays }
+        }
+        // Weight this week's plays 2x so recent frequent listening drives Top Artists.
+        week?.artists?.forEach { entry ->
+            entry.browseId?.let { plays[it] = (plays[it] ?: 0) + entry.plays * 2 }
+        }
         return TopPicks.LocalTaste(
-            artists = month.artists.take(10).map { ArtistRef(name = it.title, browseId = it.browseId) },
-            songs = month.songs.take(5).map { it.song },
-            genres = month.genres.take(3).map { it.title },
-            artistPlays = month.artists.mapNotNull { entry ->
-                entry.browseId?.let { it to entry.plays }
-            }.toMap(),
+            artists = combinedArtists,
+            songs = (week?.songs.orEmpty() + month?.songs.orEmpty()).distinctBy { it.song.videoId }.take(10).map { it.song },
+            genres = primary.genres.take(3).map { it.title },
+            artistPlays = plays,
         )
     }
 
