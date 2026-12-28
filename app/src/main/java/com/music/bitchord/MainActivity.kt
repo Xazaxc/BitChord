@@ -3294,6 +3294,7 @@ private fun BitChordApp(
                                         } else {
                                             null
                                         },
+                                        onSortChange = AppSettings::setLibrarySort,
                                         contentPadding = listPadding,
                                     )
                                 }
