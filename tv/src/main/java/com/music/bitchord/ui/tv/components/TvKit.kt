@@ -118,6 +118,10 @@ fun Modifier.tvLift(
     val chrome = LocalTvChrome.current
     val requester = remember { FocusRequester() }
     LaunchedEffect(focused) { if (focused) chrome.lastFocused = requester }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val isLowRam = remember(context) {
+        com.music.bitchord.ui.tv.DeviceType.isLowRam(context)
+    }
     val scale = animateFloatAsState(
         targetValue = when {
             pressed -> 1f + (focusedScale - 1f) * 0.35f
@@ -127,22 +131,30 @@ fun Modifier.tvLift(
         animationSpec = LiftSpring,
         label = "tvLiftScale",
     )
-    val shadow = animateDpAsState(
-        targetValue = if (focused && !pressed) elevation else 0.dp,
-        animationSpec = LiftDpSpring,
-        label = "tvLiftShadow",
-    )
+    // Animating dynamic shadowElevation every frame tanks GPU FPS on low-RAM Android TVs.
+    val shadowPx = if (isLowRam) {
+        0f
+    } else {
+        val shadow = animateDpAsState(
+            targetValue = if (focused && !pressed) elevation else 0.dp,
+            animationSpec = LiftDpSpring,
+            label = "tvLiftShadow",
+        )
+        with(androidx.compose.ui.platform.LocalDensity.current) { shadow.value.toPx() }
+    }
     return this
         .focusRequester(requester)
         .zIndex(if (focused) 1f else 0f)
         .graphicsLayer {
             scaleX = scale.value
             scaleY = scale.value
-            shadowElevation = shadow.value.toPx()
+            shadowElevation = shadowPx
             this.shape = shape
             clip = true
-            ambientShadowColor = Color.Black
-            spotShadowColor = Color.Black
+            if (!isLowRam) {
+                ambientShadowColor = Color.Black
+                spotShadowColor = Color.Black
+            }
         }
 }
 

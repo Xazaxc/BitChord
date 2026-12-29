@@ -118,9 +118,16 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
      */
     private val thermalWatch by lazy {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ThermalApi29.register(context, ::noteThermal)
+        }
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
+    private object ThermalApi29 {
+        fun register(context: Context, onStatus: (Int) -> Unit) {
             context.getSystemService(PowerManager::class.java)?.let { power ->
-                noteThermal(power.currentThermalStatus)
-                power.addThermalStatusListener(Runnable::run) { noteThermal(it) }
+                onStatus(power.currentThermalStatus)
+                power.addThermalStatusListener(Runnable::run) { onStatus(it) }
             }
         }
     }
