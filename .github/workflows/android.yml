@@ -83,15 +83,15 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         mkdir -p release-apks
-        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.12-Edit54-HP-universal.apk
-        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.12-Edit54-HP-arm64.apk
-        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.12-Edit54-TV-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.12-Edit55-HP-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.12-Edit55-HP-arm64.apk
+        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.12-Edit55-TV-universal.apk
         for old in $(gh release view v1.11.1-custom --json assets -q '.assets[].name'); do
           case "$old" in
             *.apk) gh release delete-asset v1.11.1-custom "$old" --yes || true ;;
           esac
         done
         gh release edit v1.11.1-custom \
-          --title "BitChord v1.12 (Edit #54)" \
-          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Perbaikan performa TV dari log langsung UnionTV (Edit #54, versi tetap **1.12 / versionCode 48**): (1) Isolasi PowerManager.OnThermalStatusChangedListener ke @RequiresApi(Q) object ThermalApi29 di TrackAnalyzer.kt agar Android 9 (API 28) tidak mengalami NoClassDefFoundError saat PlaybackService mulai; (2) Nonaktifkan animasi shadowElevation dinamis pada tvLift() untuk TV low-RAM (ro.config.low_ram=true) agar gerakan kursor D-pad & pergantian tab jauh lebih ringan dan responsif. Untuk HP Android gunakan **BitChord-v1.12-Edit54-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.12-Edit54-TV-universal.apk**."
+          --title "BitChord v1.12 (Edit #55)" \
+          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Peningkatan algoritma YouTube-first (Edit #55, versi tetap **1.12 / versionCode 48**): (1) SmartRecommender.kt sekarang memprioritaskan ranking graf YouTube secara kurva (bobot 1.15 -> 2.25 + bonus top 3/7), menyeimbangkan taste/affinity lokal agar tidak membajak alur lagu, serta penalti skip lebih tegas (-1.45); (2) Autoplay.kt memakai rasio 7:1 yang didominasi graf YouTube utama (dari 5:1) sambil tetap menjaga koherensi bahasa, BPM, dan harmonic key. Untuk HP Android gunakan **BitChord-v1.12-Edit55-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.12-Edit55-TV-universal.apk**."
         gh release upload v1.11.1-custom release-apks/*.apk --clobber

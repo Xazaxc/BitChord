@@ -534,14 +534,21 @@ object SmartRecommender {
         seedScene: LanguageScene = LanguageScene.UNKNOWN,
         fromSecondarySource: Boolean = false,
     ): Double {
-        // Anchor strongly on YouTube's direct seed neighborhood so next tracks stay genuinely related.
-        val rankRelevance = if (totalCandidates > 1) {
-            1.0 - (sourceRankIndex.toDouble() / totalCandidates.toDouble()) * 0.85
+        // Anchor heavily on YouTube's direct seed neighborhood so next tracks stay genuinely
+        // on-vibe, while local taste + acoustic continuity refine and re-order the top picks.
+        val normalizedPos = if (totalCandidates > 1) {
+            sourceRankIndex.toDouble() / totalCandidates.toDouble()
         } else {
-            1.0
+            0.0
         }
-        var score = rankRelevance * 1.15
-        if (fromSecondarySource) score -= 1.4
+        val rankRelevance = kotlin.math.pow(1.0 - normalizedPos * 0.88, 0.72)
+        val topPickBonus = when {
+            !fromSecondarySource && sourceRankIndex < 3 -> 0.55
+            !fromSecondarySource && sourceRankIndex < 7 -> 0.25
+            else -> 0.0
+        }
+        var score = rankRelevance * 2.25 + topPickBonus
+        if (fromSecondarySource) score -= 1.6
 
         // Filter out any artist explicitly blocked by the user (#28).
         if (isArtistBlockedIn(candidate.artist, signals.blockedArtists)) return -100.0
@@ -555,10 +562,10 @@ object SmartRecommender {
             score += sceneCoherenceScore(seedScene, candScene)
         }
 
-        // Taste profile signals (likes, completed plays, early skips) — capped once per candidate
-        // so collaborations never stack arbitrarily above the playing track's scene.
+        // Taste profile signals (likes, completed plays, early skips) — capped so personal
+        // favorites refine YouTube's graph without hijacking the playing song's vibe.
         if (candidate.videoId in signals.likedVideoIds) {
-            score += 0.65
+            score += 0.55
         }
         var bestArtistAffinity = 0.0
         var maxArtistSkips = 0
@@ -568,9 +575,9 @@ object SmartRecommender {
             val skips = signals.skippedArtists[artist] ?: 0
             if (skips > maxArtistSkips) maxArtistSkips = skips
         }
-        score += min(1.2, bestArtistAffinity * 0.4)
+        score += min(0.95, bestArtistAffinity * 0.32)
         if (maxArtistSkips > 0) {
-            score -= maxArtistSkips * 1.35
+            score -= maxArtistSkips * 1.45
         }
 
         // Mild seed-artist familiarity boost + same-scene session co-occurrence boost.

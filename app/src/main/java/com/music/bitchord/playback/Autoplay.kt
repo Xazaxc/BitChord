@@ -134,9 +134,9 @@ suspend fun loadAutoplayTracks(
     val primaryIds = primaryRelated.mapTo(HashSet()) { it.videoId }
     val secondaryRelated = secondaryDeferreds.flatMap { it.await() }
         .filterNot { it.videoId in primaryIds || it.videoId == seed }
-        .take(maxOf(2, limit / 4))
+        .take(maxOf(2, limit / 6))
 
-    // Conservative 5:1 interleaving keeping YouTube's primary neighborhood dominant.
+    // 7:1 YouTube-dominant interleaving so the active song's YouTube graph drives the queue.
     val blended = if (secondaryRelated.isEmpty()) {
         primaryRelated
     } else {
@@ -144,7 +144,7 @@ suspend fun loadAutoplayTracks(
             var p = 0
             var s = 0
             while (p < primaryRelated.size || s < secondaryRelated.size) {
-                repeat(5) { if (p < primaryRelated.size) add(primaryRelated[p++]) }
+                repeat(7) { if (p < primaryRelated.size) add(primaryRelated[p++]) }
                 if (s < secondaryRelated.size) add(secondaryRelated[s++])
             }
         }
