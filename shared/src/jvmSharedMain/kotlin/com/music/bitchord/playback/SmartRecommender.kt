@@ -541,7 +541,7 @@ object SmartRecommender {
         } else {
             0.0
         }
-        val rankRelevance = kotlin.math.pow(1.0 - normalizedPos * 0.88, 0.72)
+        val rankRelevance = Math.pow(1.0 - normalizedPos * 0.88, 0.72)
         val topPickBonus = when {
             !fromSecondarySource && sourceRankIndex < 3 -> 0.55
             !fromSecondarySource && sourceRankIndex < 7 -> 0.25
