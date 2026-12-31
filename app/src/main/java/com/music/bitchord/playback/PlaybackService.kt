@@ -8428,16 +8428,17 @@ class PlaybackService : MediaLibraryService() {
         loudness: LoudnessProcessor,
         karaoke: KaraokeProcessor,
     ) = object : FfmpegFallbackRenderersFactory(this) {
+        private val lowRamAudioMode: Boolean = runCatching {
+            (getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)
+                ?.isLowRamDevice == true
+        }.getOrDefault(false)
+
         init {
             // Do not force PCM_FLOAT onto an OEM speaker mixer merely because
-            // the preference asks for it. The selected route must advertise
-            // the format; otherwise Media3 uses its stable PCM16 path.
-            //
-            // Which way this cuts is worth stating, because it reads backwards:
-            // float is what *preserves* a hi-res source rather than what
-            // embellishes it, since it is the only AudioTrack encoding Media3
-            // will open that carries a 24-bit sample intact.
-            setEnableAudioFloatOutput(configuredFloatOutput)
+            // the preference asks for it. Also keep low-RAM TVs (e.g. Android 9
+            // Realtek rtd284x) on Media3's stable PCM16 path to avoid startup
+            // silence and stuttering.
+            setEnableAudioFloatOutput(if (lowRamAudioMode) false else configuredFloatOutput)
             // c2.sec.flac.decoder produces one extra 232.2ms timestamp
             // advance per decoded buffer when Media3 requests float PCM.
             // Decode FLAC through the platform software codec on affected Samsung devices.
@@ -8465,8 +8466,9 @@ class PlaybackService : MediaLibraryService() {
             enableFloatOutput: Boolean,
             enableAudioTrackPlaybackParams: Boolean,
         ): AudioSink {
+            val effectiveFloatOutput = if (lowRamAudioMode) false else enableFloatOutput
             val defaultSink = DefaultAudioSink.Builder(context)
-                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableFloatOutput(effectiveFloatOutput)
                 // Speed handled by the AudioTrack itself on a float-capable
                 // route, rather than by Sonic. `DefaultAudioSink.configure`
                 // appends `audioProcessorChain.getAudioProcessors()` — which is
@@ -8482,7 +8484,7 @@ class PlaybackService : MediaLibraryService() {
                 // equaliser itself is unaffected because it runs upstream in
                 // [PrecisionAudioSink], not here.
                 .setEnableAudioTrackPlaybackParams(
-                    enableAudioTrackPlaybackParams || enableFloatOutput,
+                    enableAudioTrackPlaybackParams || effectiveFloatOutput,
                 )
                 .setAudioProcessorChain(
                     DefaultAudioSink.DefaultAudioProcessorChain(
@@ -8516,7 +8518,7 @@ class PlaybackService : MediaLibraryService() {
             val precision = PrecisionAudioSink(
                 delegate = defaultSink,
                 dspChain = dspChain,
-                enableFloatOutput = enableFloatOutput,
+                enableFloatOutput = effectiveFloatOutput,
                 preferredOutputEncodingProvider = { format -> resolvePreferredOutputEncoding(format) },
                 // Which of the two sinks the listener can hear, told by the
                 // role its transition filter currently holds — [activeFilter]
