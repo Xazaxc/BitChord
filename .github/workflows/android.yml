@@ -83,15 +83,15 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         mkdir -p release-apks
-        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.12-Edit57-HP-universal.apk
-        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.12-Edit57-HP-arm64.apk
-        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.12-Edit57-TV-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.12-Edit58-HP-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.12-Edit58-HP-arm64.apk
+        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.12-Edit58-TV-universal.apk
         for old in $(gh release view v1.11.1-custom --json assets -q '.assets[].name'); do
           case "$old" in
             *.apk) gh release delete-asset v1.11.1-custom "$old" --yes || true ;;
           esac
         done
         gh release edit v1.11.1-custom \
-          --title "BitChord v1.12 (Edit #57)" \
-          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Optimasi besar performa UI Android TV lawas / low-RAM (Edit #57, versi tetap **1.12 / versionCode 48**): berdasarkan profiling dumpsys gfxinfo langsung di UnionTV (86.56% janky frames, 105 slow bitmap uploads, RAM 1.4 GB): (1) TvArtwork() membatasi ukuran decode gambar maks 256px pada TV low-RAM (memangkas pemakaian tekstur GPU ~4.5x); (2) rememberDominantCardColor() melewati decode bitmap warna dominan tambahan per kartu di TV low-RAM; (3) tvCanvas() memakai satu vertical gradient ringan tanpa animasi radialGradient 900ms di TV low-RAM. Untuk HP Android gunakan **BitChord-v1.12-Edit57-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.12-Edit57-TV-universal.apk**."
+          --title "BitChord v1.12 (Edit #58)" \
+          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Perombakan inti manajemen memori & buffer ExoPlayer untuk Android TV spesifikasi rendah (Edit #58, versi tetap **1.12 / versionCode 48**): berdasarkan logcat langsung di UnionTV yang mencatat GC blocking 1.82s + 1.59s saat heap penuh 113MB/121MB (objek besar 8MB–23MB): (1) Pangkas target buffer utama ExoPlayer pada perangkat low-RAM dari **8 MB -> 2 MB**, maxBufferMs 15 menit -> 45 detik, backBuffer 30 detik -> 10 detik, dan buffer mulai putar 2.5s -> **1.2s** agar loading jauh lebih cepat; (2) Pangkas buffer audition player dari **24 MB -> 2 MB** (12x lebih hemat RAM!) untuk menghilangkan pause GC 1.8 detik yang membekukan suara & UI. Untuk HP Android gunakan **BitChord-v1.12-Edit58-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.12-Edit58-TV-universal.apk**."
         gh release upload v1.11.1-custom release-apks/*.apk --clobber

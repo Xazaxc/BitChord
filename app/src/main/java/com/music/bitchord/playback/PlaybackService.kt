@@ -6777,26 +6777,34 @@ class PlaybackService : MediaLibraryService() {
      * which the drift alone can eat. Held for seconds and then released with the
      * player.
      */
-    private fun buildAuditionPlayer(meter: BandwidthMeter): ExoPlayer = ExoPlayer.Builder(this)
-        .setRenderersFactory(FfmpegFallbackRenderersFactory(this))
-        .setMediaSourceFactory(requireNotNull(mediaSourceFactory))
-        .setBandwidthMeter(meter)
-        .setLoadControl(
-            DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                    /* minBufferMs = */ AUDITION_BUFFER_MS,
-                    /* maxBufferMs = */ AUDITION_BUFFER_MS,
-                    /* bufferForPlaybackMs = */ START_PLAYBACK_MS,
-                    /* bufferForPlaybackAfterRebufferMs = */ START_PLAYBACK_MS,
-                )
-                .setTargetBufferBytes(AUDITION_BUFFER_BYTES)
-                .build(),
-        )
-        .build()
-        .apply {
-            playWhenReady = false
-            volume = 0f
-        }
+    private fun isLowRamDevice(): Boolean = runCatching {
+        (getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)
+            ?.isLowRamDevice == true
+    }.getOrDefault(false)
+
+    private fun buildAuditionPlayer(meter: BandwidthMeter): ExoPlayer {
+        val lowRam = isLowRamDevice()
+        return ExoPlayer.Builder(this)
+            .setRenderersFactory(FfmpegFallbackRenderersFactory(this))
+            .setMediaSourceFactory(requireNotNull(mediaSourceFactory))
+            .setBandwidthMeter(meter)
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(
+                        /* minBufferMs = */ if (lowRam) 10_000 else AUDITION_BUFFER_MS,
+                        /* maxBufferMs = */ if (lowRam) 15_000 else AUDITION_BUFFER_MS,
+                        /* bufferForPlaybackMs = */ if (lowRam) 1_200 else START_PLAYBACK_MS,
+                        /* bufferForPlaybackAfterRebufferMs = */ if (lowRam) 2_000 else START_PLAYBACK_MS,
+                    )
+                    .setTargetBufferBytes(if (lowRam) 2 * 1024 * 1024 else AUDITION_BUFFER_BYTES)
+                    .build(),
+            )
+            .build()
+            .apply {
+                playWhenReady = false
+                volume = 0f
+            }
+    }
 
     /**
      * Puts the old stream back if the upgraded one turns out to be broken.
@@ -8400,16 +8408,22 @@ class PlaybackService : MediaLibraryService() {
      *    is genuinely struggling, and coming back with a second of audio in
      *    hand only buys the next stall.
      */
-    private fun farBufferingLoadControl() = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(
-            maxOf(DefaultLoadControl.DEFAULT_MIN_BUFFER_MS, 30_000),
-            /* maxBufferMs = */ FAR_BUFFER_MS,
-            /* bufferForPlaybackMs = */ START_PLAYBACK_MS,
-            /* bufferForPlaybackAfterRebufferMs = */ RESUME_PLAYBACK_MS,
-        )
-        .setTargetBufferBytes(FAR_BUFFER_BYTES)
-        .setBackBuffer(/* backBufferDurationMs = */ BACK_BUFFER_MS, /* retainBackBufferFromKeyframe = */ true)
-        .build()
+    private fun farBufferingLoadControl(): DefaultLoadControl {
+        val lowRam = isLowRamDevice()
+        return DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ if (lowRam) 15_000 else maxOf(DefaultLoadControl.DEFAULT_MIN_BUFFER_MS, 30_000),
+                /* maxBufferMs = */ if (lowRam) 45_000 else FAR_BUFFER_MS,
+                /* bufferForPlaybackMs = */ if (lowRam) 1_200 else START_PLAYBACK_MS,
+                /* bufferForPlaybackAfterRebufferMs = */ if (lowRam) 2_500 else RESUME_PLAYBACK_MS,
+            )
+            .setTargetBufferBytes(if (lowRam) 2 * 1024 * 1024 else FAR_BUFFER_BYTES)
+            .setBackBuffer(
+                /* backBufferDurationMs = */ if (lowRam) 10_000 else BACK_BUFFER_MS,
+                /* retainBackBufferFromKeyframe = */ true,
+            )
+            .build()
+    }
 
     /**
      * Renderers whose audio sink only skips silence worth skipping.
