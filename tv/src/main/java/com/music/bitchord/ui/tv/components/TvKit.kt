@@ -404,7 +404,13 @@ fun TvArtwork(
     px: Int = 544,
     glyph: ImageVector = Icons.Rounded.MusicNote,
 ) {
-    val model = remember(url, px) { url.artworkAt(px) ?: url }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val isLowRam = remember(context) {
+        com.music.bitchord.ui.tv.DeviceType.isLowRam(context)
+    }
+    // Cap decoded artwork size on low-RAM / 720p TVs to cut GPU texture upload stalls & RAM ~4.5x.
+    val effectivePx = if (isLowRam) px.coerceAtMost(256) else px
+    val model = remember(url, effectivePx) { url.artworkAt(effectivePx) ?: url }
     Box(
         modifier = modifier
             .clip(shape)

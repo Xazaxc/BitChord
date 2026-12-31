@@ -262,14 +262,23 @@ fun TvApp(
  */
 @Composable
 private fun Modifier.tvCanvas(artworkUrl: String?): Modifier {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val isLowRam = remember(context) {
+        com.music.bitchord.ui.tv.DeviceType.isLowRam(context)
+    }
     val palette = TvThemeColors.current
+    val top = palette.canvasTop
+    val bottom = palette.canvasBottom
+    if (isLowRam) {
+        return drawBehind {
+            drawRect(Brush.verticalGradient(listOf(top, bottom)))
+        }
+    }
     val tintSource = rememberDominantCardColor(
         artworkUrl = if (palette.tintsCanvas) artworkUrl else null,
         defaultColor = palette.canvasTop,
     )
     val tint = animateColorAsState(tintSource, tween(900), label = "canvasTint")
-    val top = palette.canvasTop
-    val bottom = palette.canvasBottom
     return drawBehind {
         drawRect(Brush.verticalGradient(listOf(top, bottom)))
         if (palette.tintsCanvas) {

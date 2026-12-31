@@ -83,15 +83,15 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         mkdir -p release-apks
-        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.12-Edit56-HP-universal.apk
-        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.12-Edit56-HP-arm64.apk
-        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.12-Edit56-TV-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.12-Edit57-HP-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.12-Edit57-HP-arm64.apk
+        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.12-Edit57-TV-universal.apk
         for old in $(gh release view v1.11.1-custom --json assets -q '.assets[].name'); do
           case "$old" in
             *.apk) gh release delete-asset v1.11.1-custom "$old" --yes || true ;;
           esac
         done
         gh release edit v1.11.1-custom \
-          --title "BitChord v1.12 (Edit #56)" \
-          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Perbaikan akar masalah lag/suara macet di awal lagu pada TV low-RAM (Edit #56, versi tetap **1.12 / versionCode 48**): (1) TrackAnalyzer.kt otomatis menonaktifkan analisis ONNX berat di latar belakang pada perangkat low-RAM (seperti Smart TV RAM 1.4 GB Realtek rtd284x) agar CPU & RAM 100% fokus untuk pemutaran audio mulus (crossfade biasa tetap aktif); (2) PlaybackService.kt mengunci jalur PCM 16-bit yang stabil (enableFloatOutput=false) pada perangkat low-RAM agar mixer audio Android 9 TV tidak macet/bisu saat lagu mulai. Untuk HP Android gunakan **BitChord-v1.12-Edit56-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.12-Edit56-TV-universal.apk**."
+          --title "BitChord v1.12 (Edit #57)" \
+          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Optimasi besar performa UI Android TV lawas / low-RAM (Edit #57, versi tetap **1.12 / versionCode 48**): berdasarkan profiling dumpsys gfxinfo langsung di UnionTV (86.56% janky frames, 105 slow bitmap uploads, RAM 1.4 GB): (1) TvArtwork() membatasi ukuran decode gambar maks 256px pada TV low-RAM (memangkas pemakaian tekstur GPU ~4.5x); (2) rememberDominantCardColor() melewati decode bitmap warna dominan tambahan per kartu di TV low-RAM; (3) tvCanvas() memakai satu vertical gradient ringan tanpa animasi radialGradient 900ms di TV low-RAM. Untuk HP Android gunakan **BitChord-v1.12-Edit57-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.12-Edit57-TV-universal.apk**."
         gh release upload v1.11.1-custom release-apks/*.apk --clobber

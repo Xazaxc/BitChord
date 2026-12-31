@@ -76,6 +76,10 @@ private val cardColorCache = androidx.collection.LruCache<String, Color>(300)
 @Composable
 fun rememberDominantCardColor(artworkUrl: String?, defaultColor: Color = Color(0xFF2C2D31)): Color {
     val context = LocalContext.current
+    val isLowRam = remember(context) {
+        com.music.bitchord.ui.tv.DeviceType.isLowRam(context)
+    }
+    if (isLowRam) return defaultColor
     var color by remember(artworkUrl) {
         mutableStateOf(artworkUrl?.let { cardColorCache.get(it) } ?: defaultColor)
     }
