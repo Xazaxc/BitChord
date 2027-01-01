@@ -8442,10 +8442,7 @@ class PlaybackService : MediaLibraryService() {
         loudness: LoudnessProcessor,
         karaoke: KaraokeProcessor,
     ) = object : FfmpegFallbackRenderersFactory(this) {
-        private val lowRamAudioMode: Boolean = runCatching {
-            (getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)
-                ?.isLowRamDevice == true
-        }.getOrDefault(false)
+        private val lowRamAudioMode: Boolean = isLowRamDevice()
 
         init {
             // Do not force PCM_FLOAT onto an OEM speaker mixer merely because
