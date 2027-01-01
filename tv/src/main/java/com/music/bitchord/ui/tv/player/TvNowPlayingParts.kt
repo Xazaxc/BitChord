@@ -128,8 +128,22 @@ fun TvPlayerBackground(
     style: TvPlayerStyle,
     modifier: Modifier = Modifier,
 ) {
-    if (style == TvPlayerStyle.AMOLED) {
-        Box(modifier = modifier.fillMaxSize().background(Color.Black))
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val isLowRam = remember(context) {
+        com.music.bitchord.ui.tv.DeviceType.isLowRam(context)
+    }
+    if (style == TvPlayerStyle.AMOLED || isLowRam) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(
+                    if (style == TvPlayerStyle.AMOLED) {
+                        Brush.verticalGradient(listOf(Color.Black, Color.Black))
+                    } else {
+                        Brush.verticalGradient(listOf(Color(0xFF1A1B20), Color(0xFF0A0A0D)))
+                    },
+                ),
+        )
         return
     }
     val mesh = rememberArtworkMesh(imageUrl = artworkUrl)
@@ -167,16 +181,21 @@ internal fun TvNowPlayingStage(
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val isLowRam = remember(context) {
+        com.music.bitchord.ui.tv.DeviceType.isLowRam(context)
+    }
     // While the transport is up the lyrics fade out above it rather than run under it.
-    val underControls by animateFloatAsState(if (controlsVisible) 1f else 0f, tween(320), label = "lyricsFade")
+    val underControls by animateFloatAsState(if (controlsVisible) 1f else 0f, tween(if (isLowRam) 120 else 320), label = "lyricsFade")
     val canvasEnabled by AppSettings.animatedCanvas.collectAsState()
     val disableSpotifyCanvas by AppSettings.disableSpotifyCanvas.collectAsState()
     var canvas by remember(song.videoId) { mutableStateOf<CanvasArtwork?>(null) }
-    LaunchedEffect(song.videoId, canvasEnabled, disableSpotifyCanvas) {
+    LaunchedEffect(song.videoId, canvasEnabled, disableSpotifyCanvas, isLowRam) {
         canvas = null
-        canvas = if (canvasEnabled) CanvasRepository.canvasFor(song) else null
+        // Skip second looping MP4 video decoder on low-RAM TVs so audio starts & plays cleanly.
+        canvas = if (canvasEnabled && !isLowRam) CanvasRepository.canvasFor(song) else null
     }
-    val side by animateFloatAsState(if (showLyrics) 1f else 0f, tween(520), label = "artToSide")
+    val side by animateFloatAsState(if (showLyrics) 1f else 0f, tween(if (isLowRam) 180 else 520), label = "artToSide")
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val centredSize = (maxHeight * 0.62f).coerceAtMost(320.dp)
@@ -199,7 +218,7 @@ internal fun TvNowPlayingStage(
                     scaleY = scale
                     translationX = lerp(0f, (sideStart - centredX).toPx(), side)
                     translationY = lerp(0f, (sideY - centredY).toPx(), side)
-                    shadowElevation = 29.dp.toPx()
+                    shadowElevation = if (isLowRam) 0f else 29.dp.toPx()
                     this.shape = shape
                     clip = true
                 },
@@ -259,13 +278,17 @@ internal fun TvNowPlayingStage(
                     .fillMaxHeight()
                     .graphicsLayer {
                         alpha = side
-                        // Offscreen only while the mask is in use; otherwise the
-                        // lyrics draw straight to the screen as usual.
-                        compositingStrategy = if (underControls > 0f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+                        // Offscreen only while the mask is in use and not on low-RAM TVs
+                        // (full-screen FBO + DstIn kills frame rate on budget TV GPUs).
+                        compositingStrategy = if (!isLowRam && underControls > 0f) {
+                            CompositingStrategy.Offscreen
+                        } else {
+                            CompositingStrategy.Auto
+                        }
                     }
                     .drawWithContent {
                         drawContent()
-                        if (underControls > 0f) {
+                        if (!isLowRam && underControls > 0f) {
                             drawRect(
                                 brush = Brush.verticalGradient(
                                     0f to Color.Black,

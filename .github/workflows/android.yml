@@ -83,15 +83,15 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         mkdir -p release-apks
-        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.12-Edit59-HP-universal.apk
-        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.12-Edit59-HP-arm64.apk
-        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.12-Edit59-TV-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-universal-release.apk release-apks/BitChord-v1.12-Edit60-HP-universal.apk
+        cp app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk release-apks/BitChord-v1.12-Edit60-HP-arm64.apk
+        cp tv/build/outputs/apk/prod/release/tv-prod-universal-release.apk release-apks/BitChord-v1.12-Edit60-TV-universal.apk
         for old in $(gh release view v1.11.1-custom --json assets -q '.assets[].name'); do
           case "$old" in
             *.apk) gh release delete-asset v1.11.1-custom "$old" --yes || true ;;
           esac
         done
         gh release edit v1.11.1-custom \
-          --title "BitChord v1.12 (Edit #59)" \
-          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Perbaikan audit keamanan & kualitas kode (Edit #59, versi tetap **1.12 / versionCode 48**): (1) Set android:usesCleartextTraffic=\"false\" di app/src/main/AndroidManifest.xml dengan network_security_config.xml (HTTPS wajib secara default; HTTP hanya diizinkan untuk localhost/127.0.0.1); (2) Hapus duplikasi pengecekan isLowRamDevice di PlaybackService.kt dengan memakai helper isLowRamDevice() bersama. Untuk HP Android gunakan **BitChord-v1.12-Edit59-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.12-Edit59-TV-universal.apk**."
+          --title "BitChord v1.12 (Edit #60)" \
+          --notes "Build terbaru dari commit ${{ github.sha }} ($(date -u +'%Y-%m-%d %H:%M UTC')). Redesain ringan layar Now Playing & Lirik untuk Android TV low-RAM (Edit #60, versi tetap **1.12 / versionCode 48**): (1) Ganti ArtworkMeshBackdrop animasi berat dengan gradient statis gelap ringan di TvPlayerBackground() pada TV low-RAM; (2) Nonaktifkan CanvasArtworkPlayer (decoder video MP4 kedua) di TV low-RAM agar audio & lirik mulai tanpa lag; (3) Hapus CompositingStrategy.Offscreen + BlendMode.DstIn pada lirik TV low-RAM dan shadowElevation 29dp pada cover art; (4) Percepat animasi transisi lirik & cover (520ms -> 180ms, 320ms -> 120ms). Untuk HP Android gunakan **BitChord-v1.12-Edit60-HP-universal.apk** (atau **-HP-arm64.apk**); untuk Android TV gunakan **BitChord-v1.12-Edit60-TV-universal.apk**."
         gh release upload v1.11.1-custom release-apks/*.apk --clobber
